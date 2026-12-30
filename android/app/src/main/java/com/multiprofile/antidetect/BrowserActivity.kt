@@ -15,6 +15,7 @@ import android.text.InputType
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -29,6 +30,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -260,7 +262,7 @@ class BrowserActivity : AppCompatActivity() {
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0B0F17"))
+            setBackgroundColor(Color.parseColor("#1C1B22"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -272,18 +274,18 @@ class BrowserActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(10), dp(8), dp(6))
-            setBackgroundColor(Color.parseColor("#121826"))
+            setBackgroundColor(Color.parseColor("#23222B"))
         }
         urlEdit = EditText(this).apply {
             hint = "Enter URL"
-            setHintTextColor(Color.parseColor("#64748B"))
+            setHintTextColor(Color.parseColor("#8F8F9A"))
             setTextColor(Color.WHITE)
             textSize = 13f
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             setSingleLine(true)
-            background = roundedBg("#1A2236", 10)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = roundedBg("#2B2B2E", 24)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
             setText(startUrl)
             setOnEditorActionListener { _, actionId, event ->
                 val goPressed = actionId == EditorInfo.IME_ACTION_GO ||
@@ -305,13 +307,28 @@ class BrowserActivity : AppCompatActivity() {
             setOnClickListener { loadFromUrlBar() }
         }
         topBar.addView(goButton)
+
+        // Firefox-style tab-count button (this profile is the single tab)
+        // and overflow (⋮) menu.
+        val tabsButton = toolbarButton("1").apply {
+            contentDescription = "Tabs"
+            setOnClickListener {
+                Toast.makeText(this@BrowserActivity, "1 tab open", Toast.LENGTH_SHORT).show()
+            }
+        }
+        topBar.addView(tabsButton)
+        val menuButton = toolbarButton("⋮").apply {
+            contentDescription = "Menu"
+            setOnClickListener { showBrowserMenu(it) }
+        }
+        topBar.addView(menuButton)
         root.addView(topBar)
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
             visibility = View.GONE
-            progressDrawable = android.graphics.drawable.ColorDrawable(Color.parseColor("#22C55E"))
+            progressDrawable = android.graphics.drawable.ColorDrawable(Color.parseColor("#FF7139"))
         }
         root.addView(
             progressBar,
@@ -332,7 +349,7 @@ class BrowserActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(6), dp(6), dp(6), dp(10))
-            setBackgroundColor(Color.parseColor("#121826"))
+            setBackgroundColor(Color.parseColor("#23222B"))
         }
 
         backButton = toolbarButton("‹ Back").apply { setOnClickListener { if (canGoBackSafe()) goBack() } }
@@ -342,13 +359,13 @@ class BrowserActivity : AppCompatActivity() {
             setOnClickListener { toggleDesktopMode() }
         }
         val closeButton = toolbarButton("✕ Close").apply {
-            setTextColor(Color.parseColor("#FCA5A5"))
+            setTextColor(Color.parseColor("#FF9E7A"))
             setOnClickListener { closeSession() }
         }
 
         titleLabel = TextView(this).apply {
             text = "Profile: $profileName"
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#B8B8BE"))
             textSize = 11f
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
@@ -502,6 +519,25 @@ class BrowserActivity : AppCompatActivity() {
         webView.loadUrl(target)
     }
 
+    /** Firefox-style overflow menu anchored to the toolbar ⋮ button. */
+    private fun showBrowserMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        popup.menu.add(0, MENU_DESKTOP, 0, if (desktopMode) "Desktop site: On" else "Desktop site")
+        popup.menu.add(0, MENU_RELOAD, 1, "Reload")
+        popup.menu.add(0, MENU_CLOSE, 2, "Close profile")
+        popup.setOnMenuItemClickListener(object : PopupMenu.OnMenuItemClickListener {
+            override fun onMenuItemClick(item: MenuItem?): Boolean {
+                when (item?.itemId) {
+                    MENU_DESKTOP -> toggleDesktopMode()
+                    MENU_RELOAD -> webView.reload()
+                    MENU_CLOSE -> closeSession()
+                }
+                return true
+            }
+        })
+        popup.show()
+    }
+
     private fun toggleDesktopMode() {
         desktopMode = !desktopMode
         val settings = webView.settings
@@ -649,7 +685,7 @@ class BrowserActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             textSize = 13f
             isAllCaps = false
-            background = roundedBg("#1A2236", 10)
+            background = roundedBg("#2B2B2E", 10)
             setPadding(dp(10), dp(8), dp(10), dp(8))
             minimumWidth = 0
             layoutParams = LinearLayout.LayoutParams(
@@ -687,5 +723,8 @@ class BrowserActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "AntiDetectBrowser"
+        private const val MENU_DESKTOP = 1
+        private const val MENU_RELOAD = 2
+        private const val MENU_CLOSE = 3
     }
 }

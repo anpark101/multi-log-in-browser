@@ -6,9 +6,12 @@ import {
   Download,
   Eye,
   EyeOff,
+  Flame,
   GitBranch,
   KeyRound,
   LayoutGrid,
+  Lock,
+  Mic,
   Monitor,
   Pencil,
   Play,
@@ -68,6 +71,7 @@ export default function App() {
   const [sync, setSync] = useState<SyncSettings>(() => loadSyncSettings());
   const [tab, setTab] = useState<Tab>('profiles');
   const [search, setSearch] = useState('');
+  const [osFilter, setOsFilter] = useState<'all' | Profile['os']>('all');
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
@@ -337,84 +341,162 @@ export default function App() {
 
   const filteredProfiles = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return profiles;
-    return profiles.filter((p) =>
-      [p.name, p.startUrl, p.proxy.host, p.tags.join(' '), osLabel(p.os), p.fingerprint.platform]
+    return profiles.filter((p) => {
+      if (osFilter !== 'all' && p.os !== osFilter) return false;
+      if (!q) return true;
+      return [p.name, p.startUrl, p.proxy.host, p.tags.join(' '), osLabel(p.os), p.fingerprint.platform]
         .join(' ')
         .toLowerCase()
-        .includes(q),
-    );
-  }, [profiles, search]);
+        .includes(q);
+    });
+  }, [profiles, search, osFilter]);
 
   const syncConfigured = Boolean(sync.token.trim() && sync.repo.trim() && sync.masterPassword);
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-xl flex-col bg-ink">
-      {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-line bg-ink/95 backdrop-blur">
-        <div className="flex items-center gap-3 px-4 py-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-500 text-emerald-950">
-            <ShieldCheck size={22} />
+      {/* Firefox-style toolbar */}
+      <header className="sticky top-0 z-30 bg-panel shadow-tab">
+        <div className="flex items-center gap-2.5 px-3 pb-2.5 pt-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#ff8a3d] via-accent to-[#e22865] text-white shadow-tab" aria-hidden="true">
+            <Flame size={19} strokeWidth={2.4} />
           </div>
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-base font-bold leading-tight">MultiProfile Browser</h1>
-            <p className="truncate text-[11px] text-slate-400">
-              Anti-detect profiles · {isNative() ? 'Android app' : 'Web preview'} ·{' '}
-              {syncConfigured ? 'cloud sync ready' : 'local only'}
+            <h1 className="truncate text-[15px] font-bold leading-tight text-[#fbfbfe]">Firefox MultiProfile</h1>
+            <p className="truncate text-[11px] leading-tight text-fxtextdim">
+              {isNative() ? 'Android app' : 'Web preview'} · {syncConfigured ? 'Sync on' : 'Local only'}
             </p>
           </div>
-          <span
-            className={`flex items-center gap-1.5 rounded-full border px-2 py-1 text-[10px] font-semibold ${
-              syncConfigured ? 'border-emerald-800 bg-emerald-950/60 text-emerald-300' : 'border-line bg-panel2 text-slate-400'
-            }`}
-            title={sync.lastSyncStatus ? `Last sync: ${sync.lastSyncStatus}` : 'Cloud sync not configured'}
+          <button
+            type="button"
+            onClick={() => setTab('sync')}
+            className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fxtextdim transition hover:bg-panel2 hover:text-[#fbfbfe]"
+            title={sync.lastSyncStatus ? `Last sync: ${sync.lastSyncStatus}` : 'Cloud sync settings'}
+            aria-label="Cloud sync settings"
           >
-            <span className={`h-1.5 w-1.5 rounded-full ${syncConfigured ? 'bg-emerald-400' : 'bg-slate-500'}`} />
-            {syncConfigured ? 'Sync on' : 'Sync off'}
-          </span>
+            <Cloud size={19} />
+            <span className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ${syncConfigured ? 'bg-accent' : 'bg-[#8f8f9a]'}`} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('profiles')}
+            className="flex h-9 items-center gap-1.5 rounded-full px-1.5 text-[#fbfbfe] transition hover:bg-panel2"
+            title={`${profiles.length} open tabs (profiles)`}
+            aria-label={`${profiles.length} tabs. Go to profiles`}
+          >
+            <span className="tab-count" aria-hidden="true">{profiles.length > 99 ? '99' : profiles.length}</span>
+          </button>
         </div>
       </header>
 
       {toast && (
-        <div className="fixed left-1/2 top-16 z-[60] w-[92%] max-w-md -translate-x-1/2 rounded-2xl border border-emerald-800 bg-panel2 px-4 py-3 text-sm text-emerald-200 shadow-sheet" role="status">
-          {toast}
+        <div className="fixed bottom-24 left-1/2 z-[60] flex w-[92%] max-w-md -translate-x-1/2 items-center gap-3 rounded-lg bg-[#32313f] px-4 py-3 text-sm text-[#fbfbfe] shadow-sheet" role="status">
+          <span className="min-w-0 flex-1">{toast}</span>
+          <button type="button" className="shrink-0 font-bold text-accent" onClick={() => setToast('')}>
+            OK
+          </button>
         </div>
       )}
 
       <main className="flex-1 px-4 pb-28 pt-4">
         {tab === 'profiles' && (
           <section>
-            <div className="mb-3 flex items-center gap-2">
-              <div className="relative flex-1">
-                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+            {/* Firefox address bar */}
+            <div className="flex items-center gap-2">
+              <div className="address-bar flex-1">
+                <Search size={17} className="shrink-0 text-fxtextdim" />
                 <input
-                  className="input pl-9"
-                  placeholder="Search profiles, tags, proxies…"
+                  className="address-input"
+                  placeholder="Search tabs or type a profile name"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  aria-label="Search profiles"
+                  aria-label="Search tabs (profiles)"
                 />
+                <button
+                  type="button"
+                  className="shrink-0 text-fxtextdim transition hover:text-[#fbfbfe]"
+                  onClick={() => showToast('Voice search is not available for tab search.')}
+                  aria-label="Voice search (not available)"
+                >
+                  <Mic size={16} />
+                </button>
               </div>
-              <button type="button" className="btn-primary shrink-0" onClick={() => openCreate()}>
-                <Plus size={16} /> New
+              <button
+                type="button"
+                className="btn-primary shrink-0 !rounded-full !px-3.5"
+                onClick={() => openCreate()}
+                aria-label="New tab (profile)"
+              >
+                <Plus size={16} strokeWidth={2.6} /> <span className="hidden sm:inline">New tab</span>
               </button>
             </div>
-            <p className="mb-3 text-[11px] text-slate-500">
-              {profiles.length} profile{profiles.length === 1 ? '' : 's'} · each keeps isolated cookies, cache and
-              storage, its own proxy and fingerprint.
-            </p>
+
+            {/* Firefox "Collections" row: filter tabs by identity */}
+            <div className="mt-3 flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Filter tabs by operating system">
+              {(
+                [
+                  { id: 'all' as const, label: 'All tabs' },
+                  { id: 'android-mobile' as const, label: 'Android' },
+                  { id: 'windows' as const, label: 'Windows' },
+                  { id: 'macos' as const, label: 'macOS' },
+                ]
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setOsFilter(f.id)}
+                  aria-pressed={osFilter === f.id}
+                  className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition active:scale-[0.98] ${
+                    osFilter === f.id
+                      ? 'border-accent bg-accent text-[#1c1b22]'
+                      : 'border-line bg-panel2 text-fxtextdim hover:text-[#fbfbfe]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Tabs tray header, Firefox style */}
+            <div className="mb-2 mt-3 flex items-end justify-between">
+              <h2 className="text-sm font-bold text-[#fbfbfe]">
+                Tabs{' '}
+                <span className="ml-1 rounded-md bg-panel2 px-1.5 py-0.5 text-[11px] font-bold text-fxtextdim">
+                  {filteredProfiles.length}
+                </span>
+              </h2>
+              <p className="text-[11px] text-fxtextdim">
+                {profiles.length} profile{profiles.length === 1 ? '' : 's'} · isolated cookies, cache &amp; storage
+              </p>
+            </div>
 
             {filteredProfiles.length === 0 ? (
-              <div className="rounded-3xl border border-dashed border-line bg-panel px-5 py-10 text-center">
-                <ShieldCheck size={32} className="mx-auto text-emerald-500" />
-                <h2 className="mt-3 font-bold">{profiles.length === 0 ? 'No profiles yet' : 'Nothing matches your search'}</h2>
-                <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-slate-400">
-                  Create a profile, pick its OS identity and proxy, then launch it in a fully isolated browser
-                  session that never mixes cookies with your other profiles.
+              <div className="fx-card px-5 py-10 text-center">
+                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-panel2 text-fxtextdim" aria-hidden="true">
+                  <LayoutGrid size={28} />
+                </div>
+                <h2 className="mt-4 font-bold text-[#fbfbfe]">
+                  {profiles.length === 0 ? 'No tabs open' : 'No matching tabs'}
+                </h2>
+                <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-fxtextdim">
+                  {profiles.length === 0
+                    ? 'Open a new tab to create a profile with its own proxy and fingerprint, fully isolated from every other tab.'
+                    : 'Try a different search, or clear the collection filter above.'}
                 </p>
-                {profiles.length === 0 && (
+                {profiles.length === 0 ? (
                   <button type="button" className="btn-primary mt-4" onClick={() => openCreate()}>
-                    <Plus size={16} /> Create your first profile
+                    <Plus size={16} strokeWidth={2.6} /> New tab
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-ghost mt-4"
+                    onClick={() => {
+                      setSearch('');
+                      setOsFilter('all');
+                    }}
+                  >
+                    Clear search &amp; filters
                   </button>
                 )}
               </div>
@@ -424,25 +506,49 @@ export default function App() {
                   const hasProxy = profile.proxy.protocol !== 'none' && Boolean(profile.proxy.host);
                   const confirming = confirmDeleteId === profile.id;
                   return (
-                    <article key={profile.id} className="rounded-3xl border border-line bg-panel p-4">
-                      <div className="flex items-start gap-2">
-                        <div className="min-w-0 flex-1">
-                          <h3 className="truncate font-bold">{profile.name}</h3>
-                          <p className="truncate text-[11px] text-slate-400" title={profile.startUrl}>
-                            {profile.startUrl}
+                    <article key={profile.id} className="fx-card overflow-hidden">
+                      {/* Firefox tab card: site tile, title, domain, close */}
+                      <div className="flex items-start gap-3 p-3.5 pb-2.5">
+                        <div
+                          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-lg font-bold text-white shadow-tab ${
+                            profile.os === 'android-mobile'
+                              ? 'bg-gradient-to-br from-[#ff8a3d] to-[#e22865]'
+                              : profile.os === 'windows'
+                                ? 'bg-gradient-to-br from-[#0060df] to-[#00a8cc]'
+                                : 'bg-gradient-to-br from-[#9059ff] to-[#00a8cc]'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {(profile.name.trim().charAt(0) || '?').toUpperCase()}
+                        </div>
+                        <div className="min-w-0 flex-1 pt-0.5">
+                          <h3 className="truncate text-[15px] font-bold leading-snug text-[#fbfbfe]">{profile.name}</h3>
+                          <p className="flex items-center gap-1 truncate text-xs text-fxtextdim" title={profile.startUrl}>
+                            {profile.startUrl.startsWith('https') && <Lock size={11} className="shrink-0 text-[#7ee2a8]" />}
+                            <span className="truncate">{profile.startUrl.replace(/^https?:\/\//, '')}</span>
                           </p>
                         </div>
-                        <span className="chip shrink-0">
-                          <OsIcon os={profile.os} /> {osLabel(profile.os)}
-                        </span>
+                        {!confirming && (
+                          <button
+                            type="button"
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fxtextdim transition hover:bg-panel2 hover:text-[#fbfbfe]"
+                            onClick={() => setConfirmDeleteId(profile.id)}
+                            aria-label={`Close tab ${profile.name} (delete profile)`}
+                          >
+                            <X size={16} />
+                          </button>
+                        )}
                       </div>
 
-                      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 px-3.5">
+                        <span className="chip" title="Operating system identity">
+                          <OsIcon os={profile.os} /> {osLabel(profile.os)}
+                        </span>
                         <span
                           className="chip"
                           title={hasProxy ? `Routes via ${profile.proxy.protocol.toUpperCase()} ${profile.proxy.host}:${profile.proxy.port}` : 'Direct connection, no proxy'}
                         >
-                          <span className={`h-1.5 w-1.5 rounded-full ${hasProxy ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+                          <span className={`h-1.5 w-1.5 rounded-full ${hasProxy ? 'bg-[#7ee2a8]' : 'bg-[#8f8f9a]'}`} />
                           {hasProxy
                             ? `${profile.proxy.protocol.toUpperCase()} · ${profile.proxy.host}:${profile.proxy.port}`
                             : 'Direct'}
@@ -452,22 +558,22 @@ export default function App() {
                           {profile.fingerprint.screenHeight}
                         </span>
                         {profile.tags.map((t) => (
-                          <span key={t} className="chip border-emerald-900 bg-emerald-950/50 text-emerald-300">
+                          <span key={t} className="chip !bg-[#3a2b1f] text-[#ffb37a]">
                             #{t}
                           </span>
                         ))}
                       </div>
 
-                      <p className="mt-2 text-[10px] text-slate-500">
+                      <p className="px-3.5 pt-2 text-[10px] text-[#8f8f9a]">
                         Updated {formatTime(profile.updatedAt)}
                         {profile.lastLaunchedAt ? ` · Last launched ${formatTime(profile.lastLaunchedAt)}` : ''}
                         {profile.lastSyncedAt ? ` · Synced ${formatTime(profile.lastSyncedAt)}` : ''}
                       </p>
 
                       {confirming ? (
-                        <div className="mt-3 flex items-center gap-2 rounded-2xl border border-red-900 bg-red-950/50 p-2.5">
-                          <p className="flex-1 text-xs text-red-200">
-                            Delete “{profile.name}” and its isolated browser data?
+                        <div className="m-3.5 mt-3 flex items-center gap-2 rounded-lg border border-[#5a2b2b] bg-[#3a2222] p-2.5">
+                          <p className="flex-1 text-xs text-[#ffb4b4]">
+                            Close this tab and delete “{profile.name}” + its isolated data?
                           </p>
                           <button type="button" className="btn-ghost" onClick={() => setConfirmDeleteId(null)}>
                             Cancel
@@ -477,38 +583,32 @@ export default function App() {
                           </button>
                         </div>
                       ) : (
-                        <div className="mt-3 flex gap-2">
+                        <div className="m-3.5 mt-3 flex gap-2">
                           <button
                             type="button"
                             className="btn-primary flex-1"
                             disabled={launchingId === profile.id}
                             onClick={() => void handleLaunch(profile)}
                           >
-                            <Play size={16} /> {launchingId === profile.id ? 'Launching…' : 'Launch'}
+                            <Play size={16} /> {launchingId === profile.id ? 'Opening…' : 'Open tab'}
                           </button>
                           <button
                             type="button"
-                            className="btn-ghost"
+                            className="btn-ghost !px-2.5"
                             onClick={() => setSheet({ profile, key: Date.now() })}
-                            aria-label={`Edit ${profile.name}`}
+                            aria-label={`Edit tab ${profile.name}`}
+                            title="Edit profile"
                           >
                             <Pencil size={15} />
                           </button>
                           <button
                             type="button"
-                            className="btn-ghost"
+                            className="btn-ghost !px-2.5"
                             onClick={() => handleClone(profile)}
-                            aria-label={`Clone ${profile.name}`}
+                            aria-label={`Duplicate tab ${profile.name}`}
+                            title="Duplicate tab"
                           >
                             <Copy size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-danger"
-                            onClick={() => setConfirmDeleteId(profile.id)}
-                            aria-label={`Delete ${profile.name}`}
-                          >
-                            <Trash2 size={15} />
                           </button>
                         </div>
                       )}
@@ -522,7 +622,7 @@ export default function App() {
 
         {tab === 'proxies' && (
           <section className="space-y-4">
-            <div className="rounded-3xl border border-line bg-panel p-4">
+            <div className="fx-card p-4">
               <h2 className="font-bold">Add proxy</h2>
               <div className="mt-3 grid grid-cols-[1fr_130px] gap-2">
                 <div>
@@ -565,9 +665,9 @@ export default function App() {
               </button>
             </div>
 
-            <div className="rounded-3xl border border-line bg-panel p-4">
+            <div className="fx-card p-4">
               <h2 className="font-bold">Bulk import</h2>
-              <p className="mt-1 text-[11px] text-slate-400">One per line: <code className="text-emerald-300">host:port:user:pass</code></p>
+              <p className="mt-1 text-[11px] text-fxtextdim">One per line: <code className="text-orange-300">host:port:user:pass</code></p>
               <textarea
                 className="input mt-2 min-h-24 font-mono text-xs"
                 value={bulkText}
@@ -583,18 +683,18 @@ export default function App() {
             <div>
               <h2 className="mb-2 font-bold">Saved proxies ({proxies.length})</h2>
               {proxies.length === 0 ? (
-                <div className="rounded-3xl border border-dashed border-line bg-panel px-5 py-8 text-center text-sm text-slate-400">
-                  <Server size={26} className="mx-auto text-slate-500" />
+                <div className="rounded-3xl border border-dashed border-line bg-panel px-5 py-8 text-center text-sm text-fxtextdim">
+                  <Server size={26} className="mx-auto text-[#8f8f9a]" />
                   <p className="mt-2">No saved proxies yet. Add one above, then link it from any profile’s Proxy tab.</p>
                 </div>
               ) : (
                 <div className="space-y-2">
                   {proxies.map((proxy) => (
                     <div key={proxy.id} className="flex items-center gap-2 rounded-2xl border border-line bg-panel px-3 py-2.5">
-                      <Server size={16} className="shrink-0 text-emerald-400" />
+                      <Server size={16} className="shrink-0 text-orange-400" />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-semibold">{proxy.label}</p>
-                        <p className="truncate text-[11px] text-slate-400">
+                        <p className="truncate text-[11px] text-fxtextdim">
                           {proxy.protocol.toUpperCase()}://{proxy.host}:{proxy.port}
                           {proxy.username ? ` · ${proxy.username}` : ''}
                         </p>
@@ -636,17 +736,17 @@ export default function App() {
 
         {tab === 'sync' && (
           <section className="space-y-4">
-            <div className="rounded-3xl border border-line bg-panel p-4">
+            <div className="fx-card p-4">
               <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-orange-500/15 text-orange-400">
                   <Cloud size={20} />
                 </div>
                 <div>
                   <h2 className="font-bold">Encrypted GitHub sync</h2>
-                  <p className="text-[11px] leading-relaxed text-slate-400">
+                  <p className="text-[11px] leading-relaxed text-fxtextdim">
                     Profiles, fingerprints, proxies and session cookies are encrypted on-device with
-                    AES-256-GCM (PBKDF2) and stored as <code className="text-emerald-300">profiles/&#123;id&#125;.enc</code> on
-                    the <code className="text-emerald-300">sync-data</code> branch of your repository. GitHub only ever sees ciphertext.
+                    AES-256-GCM (PBKDF2) and stored as <code className="text-orange-300">profiles/&#123;id&#125;.enc</code> on
+                    the <code className="text-orange-300">sync-data</code> branch of your repository. GitHub only ever sees ciphertext.
                   </p>
                 </div>
               </div>
@@ -655,7 +755,7 @@ export default function App() {
                 <div>
                   <label className="label" htmlFor="s-token">GitHub Personal Access Token</label>
                   <div className="relative">
-                    <KeyRound size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                    <KeyRound size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8f8f9a]" />
                     <input
                       id="s-token"
                       className="input pl-9 pr-11"
@@ -667,11 +767,11 @@ export default function App() {
                       autoCorrect="off"
                       autoComplete="off"
                     />
-                    <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400" onClick={() => setShowToken((v) => !v)} aria-label={showToken ? 'Hide token' : 'Show token'}>
+                    <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 text-fxtextdim" onClick={() => setShowToken((v) => !v)} aria-label={showToken ? 'Hide token' : 'Show token'}>
                       {showToken ? <EyeOff size={17} /> : <Eye size={17} />}
                     </button>
                   </div>
-                  <p className="mt-1 text-[10px] text-slate-500">
+                  <p className="mt-1 text-[10px] text-[#8f8f9a]">
                     Fine-grained tokens need Contents (read/write) and Git refs access to this repo. Stored only in this app’s local storage.
                   </p>
                 </div>
@@ -684,16 +784,16 @@ export default function App() {
                 <div>
                   <label className="label" htmlFor="s-branch">Sync branch</label>
                   <div className="relative">
-                    <GitBranch size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                    <GitBranch size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8f8f9a]" />
                     <input id="s-branch" className="input pl-9" value={sync.branch} onChange={(e) => updateSync({ branch: e.target.value })} placeholder="sync-data" autoCapitalize="off" autoCorrect="off" />
                   </div>
-                  <p className="mt-1 text-[10px] text-slate-500">Created automatically from main the first time you push.</p>
+                  <p className="mt-1 text-[10px] text-[#8f8f9a]">Created automatically from main the first time you push.</p>
                 </div>
 
                 <div>
                   <label className="label" htmlFor="s-master">Master encryption password</label>
                   <div className="relative">
-                    <ShieldCheck size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                    <ShieldCheck size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8f8f9a]" />
                     <input
                       id="s-master"
                       className="input pl-9 pr-11"
@@ -705,11 +805,11 @@ export default function App() {
                       autoCorrect="off"
                       autoComplete="off"
                     />
-                    <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400" onClick={() => setShowMaster((v) => !v)} aria-label={showMaster ? 'Hide master password' : 'Show master password'}>
+                    <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 text-fxtextdim" onClick={() => setShowMaster((v) => !v)} aria-label={showMaster ? 'Hide master password' : 'Show master password'}>
                       {showMaster ? <EyeOff size={17} /> : <Eye size={17} />}
                     </button>
                   </div>
-                  <p className="mt-1 text-[10px] text-slate-500">
+                  <p className="mt-1 text-[10px] text-[#8f8f9a]">
                     Never sent anywhere. If you lose it, the encrypted bundles on GitHub cannot be recovered.
                   </p>
                 </div>
@@ -721,17 +821,17 @@ export default function App() {
                   onClick={() => updateSync({ autoSync: !sync.autoSync })}
                   className="flex w-full items-center gap-3 rounded-2xl border border-line bg-panel2 px-3 py-2.5 text-left"
                 >
-                  <span className={`flex h-6 w-11 shrink-0 items-center rounded-full px-0.5 transition ${sync.autoSync ? 'justify-end bg-emerald-500' : 'justify-start bg-slate-700'}`}>
+                  <span className={`flex h-6 w-11 shrink-0 items-center rounded-full px-0.5 transition ${sync.autoSync ? 'justify-end bg-orange-500' : 'justify-start bg-[#4a4a52]'}`}>
                     <span className="h-5 w-5 rounded-full bg-white" />
                   </span>
                   <span className="flex-1">
                     <span className="block text-sm font-semibold">Auto-sync on save</span>
-                    <span className="block text-[11px] text-slate-400">Push a profile’s encrypted bundle whenever it is created or edited.</span>
+                    <span className="block text-[11px] text-fxtextdim">Push a profile’s encrypted bundle whenever it is created or edited.</span>
                   </span>
-                  {sync.autoSync && <Check size={16} className="text-emerald-400" />}
+                  {sync.autoSync && <Check size={16} className="text-orange-400" />}
                 </button>
 
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-[#8f8f9a]">
                   Last sync: {formatTime(sync.lastSyncAt)}
                   {sync.lastSyncStatus ? ` — ${sync.lastSyncStatus}` : ''}
                 </p>
@@ -753,17 +853,17 @@ export default function App() {
               </div>
             </div>
 
-            <div className="rounded-3xl border border-line bg-panel p-4">
+            <div className="fx-card p-4">
               <div className="flex items-center justify-between">
-                <h2 className="flex items-center gap-2 font-bold"><RefreshCw size={15} className="text-emerald-400" /> Sync log</h2>
+                <h2 className="flex items-center gap-2 font-bold"><RefreshCw size={15} className="text-orange-400" /> Sync log</h2>
                 <button type="button" className="btn-ghost" onClick={() => setSyncLog([])} disabled={!syncLog.length}>
                   <X size={13} /> Clear
                 </button>
               </div>
               {syncLog.length === 0 ? (
-                <p className="mt-2 text-xs text-slate-500">Push/pull results and diagnostics will appear here.</p>
+                <p className="mt-2 text-xs text-[#8f8f9a]">Push/pull results and diagnostics will appear here.</p>
               ) : (
-                <pre className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-2xl border border-line bg-black/40 p-3 font-mono text-[11px] leading-relaxed text-slate-300">
+                <pre className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-2xl border border-line bg-black/40 p-3 font-mono text-[11px] leading-relaxed text-[#fbfbfe]">
                   {syncLog.join('\n')}
                 </pre>
               )}
@@ -772,28 +872,49 @@ export default function App() {
         )}
       </main>
 
-      {/* Bottom navigation */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-panel/95 backdrop-blur" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
-        <div className="mx-auto grid w-full max-w-xl grid-cols-3">
-          {(
-            [
-              { id: 'profiles' as Tab, label: 'Profiles', icon: LayoutGrid },
-              { id: 'proxies' as Tab, label: 'Proxies', icon: Server },
-              { id: 'sync' as Tab, label: 'Cloud Sync', icon: Cloud },
-            ]
-          ).map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setTab(id)}
-              aria-current={tab === id ? 'page' : undefined}
-              className={`flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold ${tab === id ? 'text-emerald-400' : 'text-slate-400'}`}
-            >
-              <Icon size={20} />
-              {label}
-              {id === 'sync' && syncConfigured && <span className="h-1 w-1 rounded-full bg-emerald-400" />}
-            </button>
-          ))}
+      {/* Firefox-style bottom toolbar */}
+      <nav
+        className="fixed inset-x-0 bottom-0 z-40 bg-panel shadow-[0_-1px_0_rgba(251,251,254,0.08)]"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+        aria-label="Browser toolbar"
+      >
+        <div className="mx-auto grid w-full max-w-xl grid-cols-3 px-2 py-1.5">
+          <button
+            type="button"
+            onClick={() => setTab('profiles')}
+            aria-current={tab === 'profiles' ? 'page' : undefined}
+            className={`flex flex-col items-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold transition ${
+              tab === 'profiles' ? 'text-accent' : 'text-fxtextdim hover:text-[#fbfbfe]'
+            }`}
+          >
+            <span className={`tab-count ${tab === 'profiles' ? '!border-accent text-accent' : ''}`} aria-hidden="true">
+              {profiles.length > 99 ? '99' : profiles.length}
+            </span>
+            Tabs
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('proxies')}
+            aria-current={tab === 'proxies' ? 'page' : undefined}
+            className={`flex flex-col items-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold transition ${
+              tab === 'proxies' ? 'text-accent' : 'text-fxtextdim hover:text-[#fbfbfe]'
+            }`}
+          >
+            <Server size={20} />
+            Proxies
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('sync')}
+            aria-current={tab === 'sync' ? 'page' : undefined}
+            className={`relative flex flex-col items-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold transition ${
+              tab === 'sync' ? 'text-accent' : 'text-fxtextdim hover:text-[#fbfbfe]'
+            }`}
+          >
+            <Cloud size={20} />
+            Sync
+            {syncConfigured && <span className="absolute right-[calc(50%-18px)] top-1 h-1.5 w-1.5 rounded-full bg-accent" />}
+          </button>
         </div>
       </nav>
 

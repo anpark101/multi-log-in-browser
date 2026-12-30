@@ -7,6 +7,10 @@ on:
   push:
     branches:
       - main
+      # TEMPORARY (removed before merge): lets CI compile this PR branch so
+      # the APK can be verified before landing on main.
+      - arena/b52cb772-multi-log-in-browser
+  workflow_dispatch:
 
 jobs:
   build-apk:

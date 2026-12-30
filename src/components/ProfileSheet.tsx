@@ -138,12 +138,16 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose }:
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center" role="dialog" aria-modal="true">
       <button type="button" aria-label="Close" className="absolute inset-0 cursor-default" onClick={onClose} />
       <div className="relative flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-line bg-panel shadow-sheet sm:rounded-3xl">
+        {/* Firefox bottom-sheet grab handle */}
+        <div className="flex justify-center pt-2" aria-hidden="true">
+          <span className="h-1 w-10 rounded-full bg-[#4a4a52]" />
+        </div>
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <div>
             <h2 className="text-base font-bold">{isNew ? 'New profile' : 'Edit profile'}</h2>
-            <p className="text-xs text-slate-400">{osLabel(draft.os)} · isolated storage + fingerprint</p>
+            <p className="text-xs text-fxtextdim">{osLabel(draft.os)} · isolated storage + fingerprint</p>
           </div>
-          <button type="button" onClick={onClose} className="rounded-full border border-line bg-panel2 p-2 text-slate-300" aria-label="Close sheet">
+          <button type="button" onClick={onClose} className="rounded-full border border-line bg-panel2 p-2 text-[#fbfbfe]" aria-label="Close sheet">
             <X size={16} />
           </button>
         </div>
@@ -156,7 +160,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose }:
               role="tab"
               aria-selected={tab === t.id}
               onClick={() => setTab(t.id)}
-              className={`rounded-t-xl px-3 py-2 text-sm font-semibold ${tab === t.id ? 'bg-panel2 text-emerald-400' : 'text-slate-400'}`}
+              className={`rounded-t-xl px-3 py-2 text-sm font-semibold ${tab === t.id ? 'bg-panel2 text-orange-400' : 'text-fxtextdim'}`}
             >
               {t.label}
             </button>
@@ -199,7 +203,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose }:
                       type="button"
                       onClick={() => changeOs(id)}
                       className={`flex flex-col items-center gap-1 rounded-xl border px-2 py-3 text-xs font-semibold ${
-                        draft.os === id ? 'border-emerald-500 bg-emerald-500/10 text-emerald-300' : 'border-line bg-panel2 text-slate-300'
+                        draft.os === id ? 'border-orange-500 bg-orange-500/10 text-orange-300' : 'border-line bg-panel2 text-[#fbfbfe]'
                       }`}
                     >
                       <Icon size={18} />
@@ -207,7 +211,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose }:
                     </button>
                   ))}
                 </div>
-                <p className="mt-1 text-[11px] text-slate-500">
+                <p className="mt-1 text-[11px] text-[#8f8f9a]">
                   Switching OS generates a matching fingerprint (UA, platform, WebGL, screen).
                 </p>
               </div>
@@ -236,8 +240,8 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose }:
                 />
               </div>
 
-              <div className="rounded-xl border border-line bg-panel2 px-3 py-2 text-[11px] leading-relaxed text-slate-400">
-                <span className="font-semibold text-slate-300">Platform:</span> {fp.platform} ·{' '}
+              <div className="rounded-xl border border-line bg-panel2 px-3 py-2 text-[11px] leading-relaxed text-fxtextdim">
+                <span className="font-semibold text-[#fbfbfe]">Platform:</span> {fp.platform} ·{' '}
                 {fp.screenWidth}×{fp.screenHeight} · DPR {fp.devicePixelRatio} · TZ {fp.timezone}
               </div>
             </div>
@@ -338,7 +342,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose }:
                       />
                       <button
                         type="button"
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-fxtextdim"
                         onClick={() => setShowProxyPass((v) => !v)}
                         aria-label={showProxyPass ? 'Hide proxy password' : 'Show proxy password'}
                       >
@@ -346,7 +350,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose }:
                       </button>
                     </div>
                   </div>
-                  <p className="text-[11px] leading-relaxed text-slate-500">
+                  <p className="text-[11px] leading-relaxed text-[#8f8f9a]">
                     Credentials are passed to the native browser for HTTP-auth challenges and SOCKS
                     handshakes. They are stored only on this device (and inside the encrypted sync bundle).
                   </p>
@@ -359,12 +363,12 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose }:
               {testResult && (
                 <div
                   className={`rounded-xl border px-3 py-2 text-xs ${
-                    testResult.reachable ? 'border-emerald-800 bg-emerald-950/50 text-emerald-300' : 'border-red-800 bg-red-950/60 text-red-300'
+                    testResult.reachable ? 'border-orange-800 bg-orange-950/50 text-orange-300' : 'border-red-800 bg-red-950/60 text-red-300'
                   }`}
                   role="status"
                 >
                   {testResult.message}
-                  {testResult.latencyMs > 0 && <span className="text-slate-400"> · {testResult.latencyMs} ms</span>}
+                  {testResult.latencyMs > 0 && <span className="text-fxtextdim"> · {testResult.latencyMs} ms</span>}
                 </div>
               )}
             </div>
@@ -373,10 +377,10 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose }:
           {tab === 'fingerprint' && (
             <div className="space-y-4">
               <div className="flex items-center gap-2 rounded-xl border border-line bg-panel2 px-3 py-2">
-                <Globe size={16} className="shrink-0 text-emerald-400" />
+                <Globe size={16} className="shrink-0 text-orange-400" />
                 <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">User-Agent</p>
-                  <p className="truncate text-xs text-slate-200" title={fp.userAgent}>{fp.userAgent}</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-fxtextdim">User-Agent</p>
+                  <p className="truncate text-xs text-[#fbfbfe]" title={fp.userAgent}>{fp.userAgent}</p>
                 </div>
               </div>
 
@@ -395,16 +399,16 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose }:
                   ['Seed', String(fp.seed)],
                 ].map(([k, v]) => (
                   <div key={k} className="rounded-xl border border-line bg-panel2 px-3 py-2">
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{k}</p>
-                    <p className="mt-0.5 truncate font-medium text-slate-200" title={v}>{v}</p>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8f8f9a]">{k}</p>
+                    <p className="mt-0.5 truncate font-medium text-[#fbfbfe]" title={v}>{v}</p>
                   </div>
                 ))}
               </div>
 
               <div className="rounded-xl border border-line bg-panel2 px-3 py-2 text-xs">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">WebGL</p>
-                <p className="mt-0.5 text-slate-200">{fp.webglVendor}</p>
-                <p className="mt-0.5 break-words text-slate-400">{fp.webglRenderer}</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8f8f9a]">WebGL</p>
+                <p className="mt-0.5 text-[#fbfbfe]">{fp.webglVendor}</p>
+                <p className="mt-0.5 break-words text-fxtextdim">{fp.webglRenderer}</p>
               </div>
 
               <button
@@ -414,14 +418,14 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose }:
               >
                 <Dices size={15} /> Randomize Fingerprint
               </button>
-              <p className="text-[11px] leading-relaxed text-slate-500">
+              <p className="text-[11px] leading-relaxed text-[#8f8f9a]">
                 Canvas, audio and WebGL noise are derived deterministically from the seed above, so
                 this identity stays stable for the life of the profile.
               </p>
 
               <button
                 type="button"
-                className="flex w-full items-center justify-between rounded-xl border border-line bg-panel2 px-3 py-2.5 text-sm font-semibold text-slate-200"
+                className="flex w-full items-center justify-between rounded-xl border border-line bg-panel2 px-3 py-2.5 text-sm font-semibold text-[#fbfbfe]"
                 onClick={() => setShowFpDetails((v) => !v)}
                 aria-expanded={showFpDetails}
               >
@@ -429,7 +433,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose }:
                 <ChevronDown size={16} className={`transition-transform ${showFpDetails ? 'rotate-180' : ''}`} />
               </button>
               {showFpDetails && (
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-xl border border-line bg-black/50 p-3 text-[10px] leading-relaxed text-emerald-200/90">
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-xl border border-line bg-black/50 p-3 text-[10px] leading-relaxed text-orange-200/90">
                   {`navigator.userAgent = "${fp.userAgent}"
 navigator.platform = "${fp.platform}"
 navigator.hardwareConcurrency = ${fp.hardwareConcurrency}

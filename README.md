@@ -1,7 +1,9 @@
 # MultiProfile Browser — Android Anti-Detect Browser
 
 A native-installable **Android multi-profile browser** (Capacitor 6 + React 18/TypeScript + Kotlin)
-in the spirit of GoLogin/Multilogin. Every profile gets:
+in the spirit of GoLogin/Multilogin, with a **Firefox-style UI** — dark Photon theme (`#1C1B22`
+canopy, `#FF7139` orange), address-bar search pill, tab-tray profile cards with tab-count
+buttons, a Firefox-like bottom toolbar, and a matching native browser toolbar + overflow menu. Every profile gets:
 
 - **Isolated WebView storage** — its own cookies, cache, IndexedDB and local storage via
   `WebView.setDataDirectorySuffix(profileId)` in a dedicated browser process.
