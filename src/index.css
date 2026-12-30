@@ -1,0 +1,62 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    /* Firefox dark window canopy */
+    @apply bg-ink text-[#fbfbfe] antialiased;
+    font-family: ui-sans-system, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    padding-bottom: env(safe-area-inset-bottom);
+    overscroll-behavior-y: none;
+  }
+}
+
+@layer components {
+  /* Firefox address bar: full pill on the elevated surface */
+  .address-bar {
+    @apply flex items-center gap-2 rounded-full border border-transparent bg-panel2 px-3.5 py-2.5 text-sm text-[#fbfbfe] placeholder-[#8f8f9a] outline-none transition focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25;
+  }
+  .address-input {
+    @apply min-w-0 flex-1 bg-transparent text-sm text-[#fbfbfe] outline-none placeholder-[#8f8f9a];
+  }
+
+  .input {
+    @apply w-full rounded-lg border border-transparent bg-panel2 px-3 py-2.5 text-sm text-[#fbfbfe] placeholder-[#8f8f9a] outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/25;
+  }
+  .input-error {
+    @apply border-red-500 focus:border-red-500 focus:ring-red-500/30;
+  }
+  .label {
+    @apply mb-1 block text-[11px] font-semibold uppercase tracking-wider text-fxtextdim;
+  }
+
+  /* Firefox primary button: orange, dark text */
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-4 py-2.5 text-sm font-bold text-[#1c1b22] transition hover:bg-[#ff8359] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-panel2 px-3 py-2 text-xs font-semibold text-[#fbfbfe] transition hover:bg-[#3a3a42] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#5a2b2b] bg-[#3a2222] px-3 py-2 text-xs font-semibold text-[#ffb4b4] transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-md bg-panel2 px-2 py-0.5 text-[10px] font-semibold text-fxtextdim;
+  }
+
+  /* Firefox tab-count button: square outline with the count inside */
+  .tab-count {
+    @apply inline-flex h-6 min-w-6 items-center justify-center rounded-md border-[1.5px] border-fxtextdim px-1 text-[11px] font-bold leading-none text-[#fbfbfe];
+  }
+
+  /* Firefox settings/panel row card */
+  .fx-card {
+    @apply rounded-2xl border border-line/60 bg-panel shadow-tab;
+  }
+}
