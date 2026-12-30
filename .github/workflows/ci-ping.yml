@@ -1,0 +1,11 @@
+name: CI Ping (temporary)
+on:
+  pull_request:
+    branches:
+      - main
+jobs:
+  ping:
+    name: Ping
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "runner OK" && uname -a
