@@ -63,14 +63,26 @@ jobs:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            # Paste-proofing: strip whitespace/quotes/backticks that can
+            # sneak in when copying the value from chat or a text file.
+            CLEAN_B64=$(printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]"`')
+            printf '%s' "$CLEAN_B64" | base64 -di > "$RUNNER_TEMP/release.keystore" || true
+            KS_SIZE=$(stat -c%s "$RUNNER_TEMP/release.keystore")
+            echo "Decoded keystore: $KS_SIZE bytes (expected 2792)"
+            STORE_PASS=$(printf '%s' "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" | tr -d '[:space:]"`')
+            KEY_PASS=$(printf '%s' "${{ secrets.ANDROID_KEY_PASSWORD }}" | tr -d '[:space:]"`')
+            KEY_ALIAS=$(printf '%s' "${{ secrets.ANDROID_KEY_ALIAS }}" | tr -d '[:space:]"`')
+            if ! openssl pkcs12 -in "$RUNNER_TEMP/release.keystore" -passin pass:"$STORE_PASS" -nokeys -clcerts >/dev/null 2>&1; then
+              echo "::error::Keystore validation failed (decoded $KS_SIZE bytes). ANDROID_KEYSTORE_BASE64 is likely corrupted from pasting - re-copy it exactly from SIGNING-SECRETS.txt (3724 characters, ends with QICCAA==), and check the password secrets too."
+              exit 1
+            fi
             {
               echo "RELEASE_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore"
-              echo "RELEASE_STORE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}"
-              echo "RELEASE_KEY_ALIAS=${{ secrets.ANDROID_KEY_ALIAS }}"
-              echo "RELEASE_KEY_PASSWORD=${{ secrets.ANDROID_KEY_PASSWORD }}"
+              echo "RELEASE_STORE_PASSWORD=$STORE_PASS"
+              echo "RELEASE_KEY_ALIAS=$KEY_ALIAS"
+              echo "RELEASE_KEY_PASSWORD=$KEY_PASS"
             } >> "$GITHUB_ENV"
-            echo "Release signing key loaded."
+            echo "Release signing key loaded and validated."
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set - building debug APK instead."
           fi
