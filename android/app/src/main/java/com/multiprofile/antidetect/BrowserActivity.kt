@@ -4,7 +4,9 @@ import android.app.ActivityManager
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.app.DownloadManager
 import android.app.PendingIntent
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ClipDrawable
@@ -16,8 +18,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.media.MediaScannerConnection
+import android.os.Environment
 import android.os.Process
+import android.provider.MediaStore
 import android.text.InputType
+import android.util.Base64
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
@@ -28,11 +34,13 @@ import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
+import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.URLUtil
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
@@ -43,6 +51,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.AppCompatImageView
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -58,6 +67,7 @@ import java.net.InetSocketAddress
 import java.net.PasswordAuthentication
 import java.net.URL as NetURL
 import java.util.Locale
+import java.io.File
 import java.util.concurrent.Executor
 
 /**
@@ -137,6 +147,10 @@ class BrowserActivity : AppCompatActivity() {
 
     /** Shield pop-up "Exit IP" row, updated asynchronously by the probe. */
     private var exitInfoView: TextView? = null
+
+    /** Filename/MIME of the blob download currently being saved via JS. */
+    @Volatile private var pendingDownloadName: String = ""
+    @Volatile private var pendingDownloadMime: String = ""
 
     private inner class ProfileWebViewClient : WebViewClient() {
 
@@ -537,16 +551,14 @@ class BrowserActivity : AppCompatActivity() {
             background = roundedBg("#42414D", 8)
             setPadding(dp(10), 0, dp(10), 0)
         }
-        val shieldIcon = TextView(this).apply {
-            text = "🛡️"
-            textSize = 15f
-            setTextColor(Color.parseColor("#A470FF"))
+        val shieldIcon = AppCompatImageView(this).apply {
+            setImageResource(R.drawable.ic_shield)
             contentDescription = "Fingerprint shield details"
-            setPadding(0, 0, dp(6), 0)
             isClickable = true
             setOnClickListener { showShieldSheet() }
         }
-        urlPill.addView(shieldIcon)
+        val shieldLp = LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(6) }
+        urlPill.addView(shieldIcon, shieldLp)
         urlEdit = EditText(this).apply {
             hint = "Enter URL"
             setHintTextColor(Color.parseColor("#8F8F9D"))
@@ -616,18 +628,18 @@ class BrowserActivity : AppCompatActivity() {
         val squareLp = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginStart = dp(10) }
         barRow.addView(squareBox, squareLp)
 
-        val menuButton = Button(this).apply {
-            text = "⋮"
-            textSize = 20f
-            setTextColor(Color.parseColor("#FBFBFE"))
-            background = null
-            minimumWidth = 0
-            minimumHeight = 0
+        val menuButton = AppCompatImageView(this).apply {
+            setImageResource(R.drawable.ic_more_vert)
+            setColorFilter(Color.parseColor("#FBFBFE"))
             contentDescription = "Menu"
-            setPadding(dp(6), dp(4), dp(6), dp(4))
+            isClickable = true
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnClickListener { showMenuSheet() }
         }
-        barRow.addView(menuButton)
+        barRow.addView(
+            menuButton,
+            LinearLayout.LayoutParams(dp(40), dp(40)),
+        )
 
         toolbar.addView(barRow)
         root.addView(toolbar)
@@ -920,12 +932,13 @@ class BrowserActivity : AppCompatActivity() {
                 callback?.invoke(origin, true, false)
             }
         }
-        webView.setDownloadListener { url, _, _, _, _ ->
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            } catch (e: Exception) {
-                Toast.makeText(this, "No app can open this download", Toast.LENGTH_SHORT).show()
-            }
+        // Downloads: http(s) files go through DownloadManager (with the
+        // profile's cookies + UA) into the public Downloads folder;
+        // blob:/data: downloads (which most sites use) are fetched in-page
+        // and handed back through the JS bridge to save identically.
+        webView.addJavascriptInterface(DownloadBridge(), "__dl")
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            handleDownload(url, userAgent, contentDisposition, mimetype)
         }
 
         // Inject the fingerprint spoof at document start so page scripts
@@ -939,6 +952,97 @@ class BrowserActivity : AppCompatActivity() {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Document-start script not installed; will fall back to onPageStarted", e)
+            }
+        }
+    }
+
+    /** JS bridge used to save blob:/data: downloads fetched in-page. */
+    inner class DownloadBridge {
+        @JavascriptInterface
+        fun save(base64: String, mime: String) {
+            saveBlobToDownloads(base64, mime)
+        }
+
+        @JavascriptInterface
+        fun fail(message: String) {
+            runOnUiThread {
+                Toast.makeText(this@BrowserActivity, "Download failed: $message", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun handleDownload(url: String, userAgent: String, contentDisposition: String?, mimetype: String?) {
+        val name = URLUtil.guessFileName(url, contentDisposition, mimetype)
+        val mime = mimetype ?: ""
+        if (url.startsWith("blob:") || url.startsWith("data:")) {
+            pendingDownloadName = name
+            pendingDownloadMime = mime
+            val js = "(function(){fetch(" + JSONObject.quote(url) +
+                ").then(function(r){return r.blob();}).then(function(b){" +
+                "var fr=new FileReader();fr.onload=function(){var s=String(fr.result);" +
+                "var i=s.indexOf(',');window.__dl.save(i>=0?s.slice(i+1):s,b.type||'');};" +
+                "fr.readAsDataURL(b);}).catch(function(e){window.__dl.fail(String(e));});})();"
+            webView.evaluateJavascript(js, null)
+            Toast.makeText(this, "Downloading: $name", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                if (mime.isNotBlank()) setMimeType(mime)
+                setTitle(name)
+                setDescription(name)
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+                CookieManager.getInstance().getCookie(url)?.let { cookie ->
+                    if (cookie.isNotBlank()) addRequestHeader("Cookie", cookie)
+                }
+                if (userAgent.isNotBlank()) addRequestHeader("User-Agent", userAgent)
+            }
+            val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            manager.enqueue(request)
+            Toast.makeText(this, "Download started: $name", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            // Last resort: hand off to an external app if one can take it.
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (outer: Exception) {
+                Log.w(TAG, "Download failed for $url", outer)
+                Toast.makeText(this, "No app can open this download", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun saveBlobToDownloads(base64: String, mime: String) {
+        try {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            val type = mime.ifBlank { pendingDownloadMime }
+            val name = pendingDownloadName.ifBlank {
+                URLUtil.guessFileName("https://download/file", null, type)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, type)
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("Could not create file in Downloads")
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+            } else {
+                val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+                val file = File(dir, name)
+                file.writeBytes(bytes)
+                MediaScannerConnection.scanFile(this, arrayOf(file.absolutePath), arrayOf(type)) { _, _ -> }
+            }
+            pendingDownloadName = ""
+            pendingDownloadMime = ""
+            runOnUiThread {
+                Toast.makeText(this, "Downloaded: $name", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to save blob download", e)
+            runOnUiThread {
+                Toast.makeText(this, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1215,7 +1319,7 @@ class BrowserActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(4), 0, dp(10))
             }
-            fun cell(symbol: String, label: String, enabled: Boolean, action: () -> Unit): LinearLayout {
+            fun cell(iconRes: Int, label: String, enabled: Boolean, action: () -> Unit): LinearLayout {
                 val c = LinearLayout(this@BrowserActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
@@ -1224,12 +1328,14 @@ class BrowserActivity : AppCompatActivity() {
                     setPadding(0, dp(6), 0, dp(6))
                     setOnClickListener { action() }
                 }
-                c.addView(TextView(this@BrowserActivity).apply {
-                    text = symbol
-                    textSize = 20f
-                    setTextColor(Color.parseColor(if (enabled) "#FBFBFE" else "#5B5B66"))
-                    gravity = Gravity.CENTER
-                })
+                val icon = AppCompatImageView(this@BrowserActivity).apply {
+                    setImageResource(iconRes)
+                    setColorFilter(Color.parseColor(if (enabled) "#FBFBFE" else "#5B5B66"))
+                }
+                c.addView(
+                    icon,
+                    LinearLayout.LayoutParams(dp(24), dp(24)),
+                )
                 c.addView(TextView(this@BrowserActivity).apply {
                     text = label
                     textSize = 11f
@@ -1239,23 +1345,23 @@ class BrowserActivity : AppCompatActivity() {
                 })
                 return c
             }
-            iconRow.addView(cell("←", "Back", webView.canGoBack()) {
+            iconRow.addView(cell(R.drawable.ic_arrow_back, "Back", webView.canGoBack()) {
                 if (webView.canGoBack()) {
                     hideSheetPanel()
                     webView.goBack()
                 }
             })
-            iconRow.addView(cell("→", "Forward", webView.canGoForward()) {
+            iconRow.addView(cell(R.drawable.ic_arrow_forward, "Forward", webView.canGoForward()) {
                 if (webView.canGoForward()) {
                     hideSheetPanel()
                     webView.goForward()
                 }
             })
-            iconRow.addView(cell("↻", "Reload", true) {
+            iconRow.addView(cell(R.drawable.ic_refresh, "Reload", true) {
                 hideSheetPanel()
                 webView.reload()
             })
-            iconRow.addView(cell("⛶", "Full Screen", true) {
+            iconRow.addView(cell(R.drawable.ic_fullscreen, "Full Screen", true) {
                 hideSheetPanel()
                 hideToolbar(locked = true)
             })
