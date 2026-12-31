@@ -573,6 +573,10 @@ class BrowserActivity : AppCompatActivity() {
             setText(startUrl)
             setOnFocusChangeListener { _, focused ->
                 if (focused) {
+                    if (::toolbar.isInitialized && !toolbarVisible) {
+                        fullScreenLocked = false
+                        showToolbar()
+                    }
                     setText(webView.url ?: text.toString())
                     selectAll()
                 } else {
@@ -675,6 +679,12 @@ class BrowserActivity : AppCompatActivity() {
         var baseBottomPad: Int = -1
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            // Edge-to-edge (decorFitsSystemWindows=false) disables the old
+            // adjustResize behaviour: the keyboard no longer resizes the
+            // window, so the toolbar must pad itself above the IME inset
+            // or the keyboard covers the URL bar while typing.
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottomInset = maxOf(bars.bottom, ime.bottom)
             val row = toolbarRow
             if (row != null) {
                 if (baseBottomPad < 0) baseBottomPad = row.paddingBottom
@@ -682,7 +692,7 @@ class BrowserActivity : AppCompatActivity() {
                     row.paddingLeft,
                     row.paddingTop,
                     row.paddingRight,
-                    baseBottomPad + bars.bottom,
+                    baseBottomPad + bottomInset,
                 )
             }
             insets
