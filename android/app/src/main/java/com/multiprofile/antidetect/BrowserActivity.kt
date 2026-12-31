@@ -46,6 +46,11 @@ import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONObject
+import java.net.Authenticator
+import java.net.InetSocketAddress
+import java.net.PasswordAuthentication
+import java.net.URL as NetURL
 import java.util.Locale
 import java.util.concurrent.Executor
 
@@ -84,6 +89,7 @@ class BrowserActivity : AppCompatActivity() {
     private var desktopMode: Boolean = false
     private var documentStartInstalled: Boolean = false
     private var initialLoadDone: Boolean = false
+    private var initialLoadRequested: Boolean = false
 
     // Country identity (GoLogin-style location spoofing).
     private var acceptLanguage: String = ""
@@ -109,6 +115,9 @@ class BrowserActivity : AppCompatActivity() {
     private var fullScreenLocked: Boolean = false
 
     private val visitedDomains = mutableSetOf<String>()
+
+    /** Shield pop-up "Exit IP" row, updated asynchronously by the probe. */
+    private var exitInfoView: TextView? = null
 
     private inner class ProfileWebViewClient : WebViewClient() {
 
@@ -257,14 +266,22 @@ class BrowserActivity : AppCompatActivity() {
         // primary language so Accept-Language construction follows it.
         applyCountryLocale()
 
-        // --- Stage 2: immersive full-screen window + UI. ---
+        // --- Stage 2: proxy override MUST be registered before any
+        // WebView is created in this process — Chromium snapshots the
+        // proxy configuration when a WebView is instantiated, so applying
+        // it afterwards silently leaves traffic direct. ---
+        applyProxyOverride()
+
+        // --- Stage 3: immersive full-screen window + UI. ---
         setupImmersiveWindow()
         buildUi()
 
-        // --- Stage 3: WebView settings, spoof script, proxy, cookies. ---
+        // --- Stage 4: WebView settings, spoof script, cookies. ---
         configureWebView()
         restoreSavedCookies()
-        applyProxyThenLoad()
+        // Loads now if no proxy override is pending; if the proxy listener
+        // already fired, loadInitial() no-ops via initialLoadDone.
+        loadInitial()
     }
 
     /**
@@ -707,15 +724,20 @@ class BrowserActivity : AppCompatActivity() {
      * androidx.webkit.ProxyController, then load the start URL once the
      * override has been applied (with a safety timeout).
      */
-    private fun applyProxyThenLoad() {
+    /**
+     * Register the profile's proxy with [ProxyController] BEFORE the
+     * WebView is created (see onCreate). The listener (with a 4s safety
+     * timeout) triggers the initial load once Chromium has applied the
+     * override; [loadInitial] parks the request if the WebView does not
+     * exist yet.
+     */
+    private fun applyProxyOverride() {
         if (proxyHost.isBlank() || proxyPort !in 1..65535 || proxyProtocol == "none") {
-            loadInitial()
             return
         }
         try {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-                Log.w(TAG, "PROXY_OVERRIDE not supported by this WebView; loading directly")
-                loadInitial()
+                Log.w(TAG, "PROXY_OVERRIDE not supported by this WebView; traffic will be direct")
                 return
             }
             val scheme = when (proxyProtocol) {
@@ -723,7 +745,14 @@ class BrowserActivity : AppCompatActivity() {
                 "socks5", "socks4", "socks" -> "socks"
                 else -> "http"
             }
-            val proxyUrl = "$scheme://$proxyHost:$proxyPort"
+            // Authenticated proxies need credentials in the proxy URL —
+            // without them Chromium cannot authenticate and falls back.
+            val credentials = if (proxyUser.isNotEmpty()) {
+                "${Uri.encode(proxyUser)}:${Uri.encode(proxyPass)}@"
+            } else {
+                ""
+            }
+            val proxyUrl = "$scheme://$credentials$proxyHost:$proxyPort"
             val config = ProxyConfig.Builder()
                 .addProxyRule(proxyUrl)
                 .build()
@@ -731,17 +760,23 @@ class BrowserActivity : AppCompatActivity() {
             ProxyController.getInstance().setProxyOverride(
                 config,
                 executor,
-                Runnable { runOnUiThread { loadInitial() } },
+                Runnable {
+                    Log.i(TAG, "Proxy override applied: $scheme://$proxyHost:$proxyPort")
+                    runOnUiThread { loadInitial() }
+                },
             )
             Handler(Looper.getMainLooper()).postDelayed({ loadInitial() }, 4000)
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to apply proxy override, loading directly", e)
-            loadInitial()
+            Log.w(TAG, "Failed to apply proxy override; traffic will be direct", e)
         }
     }
 
     private fun loadInitial() {
         if (initialLoadDone) return
+        if (!::webView.isInitialized) {
+            initialLoadRequested = true
+            return
+        }
         initialLoadDone = true
         progressBar.visibility = View.VISIBLE
         progressBar.progress = 5
@@ -811,6 +846,13 @@ class BrowserActivity : AppCompatActivity() {
             "WebGL renderer" to webglRenderer.ifBlank { "—" },
             "Languages" to acceptLanguage.ifBlank { "—" },
         )
+        val exitRow = TextView(this).apply {
+            text = "Exit IP:  checking…"
+            setTextColor(Color.parseColor("#CFCFD8"))
+            textSize = 12f
+            setPadding(0, dp(4), 0, 0)
+        }
+        exitInfoView = exitRow
         for ((label, value) in rows) {
             val row = TextView(this).apply {
                 text = "$label:  $value"
@@ -820,6 +862,8 @@ class BrowserActivity : AppCompatActivity() {
             }
             container.addView(row)
         }
+        container.addView(exitRow)
+        probeExitCountry()
 
         container.measure(
             View.MeasureSpec.makeMeasureSpec(dp(300), View.MeasureSpec.AT_MOST),
@@ -834,8 +878,79 @@ class BrowserActivity : AppCompatActivity() {
             elevation = dp(8).toFloat()
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             isOutsideTouchable = true
+            setOnDismissListener { exitInfoView = null }
         }
         popup.showAsDropDown(anchor, 0, -anchor.height - container.measuredHeight - dp(8), Gravity.START)
+    }
+
+    /**
+     * Probe the IP-geolocation country of the connection this profile is
+     * ACTUALLY exiting through (via its proxy when configured, otherwise
+     * direct / system VPN) and show it in the shield pop-up next to the
+     * spoofed country, so mismatches are obvious. Websites determine
+     * "country" primarily from this exit IP.
+     */
+    private fun probeExitCountry() {
+        Thread {
+            var text = "Exit IP:  lookup failed"
+            try {
+                val url = NetURL(
+                    "http://ip-api.com/json/?fields=status,message,country,countryCode,city,query",
+                )
+                val proxy: java.net.Proxy = when (proxyProtocol) {
+                    "socks5", "socks4" -> java.net.Proxy(
+                        java.net.Proxy.Type.SOCKS,
+                        InetSocketAddress(proxyHost, proxyPort),
+                    )
+                    "http", "https" -> java.net.Proxy(
+                        java.net.Proxy.Type.HTTP,
+                        InetSocketAddress(proxyHost, proxyPort),
+                    )
+                    else -> java.net.Proxy.NO_PROXY
+                }
+                if (proxyUser.isNotEmpty() && proxyProtocol != "none") {
+                    Authenticator.setDefault(
+                        object : Authenticator() {
+                            override fun getPasswordAuthentication(): PasswordAuthentication =
+                                PasswordAuthentication(proxyUser, proxyPass.toCharArray())
+                        },
+                    )
+                }
+                val conn = url.openConnection(proxy) as java.net.HttpURLConnection
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
+                conn.setRequestProperty("User-Agent", "MultiLoginBrowser/1.0")
+                if (conn.responseCode == 200) {
+                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    if (json.optString("status").equals("success", ignoreCase = true)) {
+                        val ip = json.optString("query")
+                        val code = json.optString("countryCode")
+                        val name = json.optString("country")
+                        val city = json.optString("city")
+                        val where = listOf(name, city).filter { it.isNotBlank() }.joinToString(", ")
+                        val matches = name.equals(countryName, ignoreCase = true)
+                        text = buildString {
+                            append("Exit IP:  ")
+                            if (ip.isNotBlank()) append("$ip · ")
+                            if (where.isNotBlank()) append("$where ")
+                            append("($code)")
+                            if (countryName.isNotBlank()) {
+                                append(if (matches) "  ✓ matches profile" else "  ⚠ differs from profile ($countryFlag $countryName)")
+                            }
+                        }
+                    } else {
+                        text = "Exit IP:  ${json.optString("message", "lookup failed")}"
+                    }
+                } else {
+                    text = "Exit IP:  lookup failed (HTTP ${conn.responseCode})"
+                }
+            } catch (e: Exception) {
+                text = "Exit IP:  lookup failed (${e.message ?: e.javaClass.simpleName})"
+            }
+            runOnUiThread {
+                exitInfoView?.text = text
+            }
+        }.start()
     }
 
     private fun showBrowserMenu(anchor: View) {

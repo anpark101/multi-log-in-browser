@@ -579,7 +579,7 @@ export default function App() {
                               ? `${profile.proxy.protocol.toUpperCase()} · ${profile.proxy.host}:${profile.proxy.port}`
                               : profile.locationMode === 'spoof-only'
                                 ? 'Spoof-Only'
-                                : 'Direct'}
+                                : 'Proxy not set'}
                           </span>
                           <span className="chip" title="Fingerprint shield" aria-label="Fingerprint shield active">
                             <ShieldCheck size={11} className="text-[#A470FF]" /> Shielded
