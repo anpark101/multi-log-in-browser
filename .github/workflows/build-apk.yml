@@ -7,10 +7,6 @@ on:
   push:
     branches:
       - main
-  # TEMPORARY (removed before merge): lets CI compile the fix branch via PR.
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
 
 jobs:
