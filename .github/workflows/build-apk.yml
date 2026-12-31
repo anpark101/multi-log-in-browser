@@ -1,17 +1,30 @@
 name: Build Android APK
 
-# Only pushes to main produce an APK. The encrypted `sync-data` branch is
-# data-only (profile bundles written by the app) and must never trigger a
-# build.
+# Pushes to main (and PRs) build an installable APK artifact. Pushing a
+# version tag (v1.2.3) additionally publishes a GitHub Release with the
+# signed APK attached. The encrypted `sync-data` branch is data-only
+# (profile bundles written by the app) and must never trigger a build.
+#
+# Signing: when the ANDROID_KEYSTORE_* secrets are set, every build is
+# signed with the SAME persistent release key, so each new APK installs
+# as an update over the previous release-signed one. Version codes come
+# from the workflow run number (strictly increasing), so Android always
+# accepts the newer build as an update.
 on:
   push:
     branches:
       - main
+    tags:
+      - 'v*.*.*'
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
-    name: Build debug APK
+    name: Build APK
     runs-on: ubuntu-latest
 
     steps:
@@ -30,6 +43,46 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+
+      # Version: tags publish their number (v1.2.3 -> 1.2.3); everything
+      # else gets 1.0.<run number>. versionCode is always the run number,
+      # which GitHub increments on every run - guaranteed monotonic.
+      - name: Resolve app version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "APP_VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "APP_VERSION_NAME=1.0.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          fi
+          echo "APP_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+
+      # Decode the persistent release key (never committed to the repo).
+      # Without it we fall back to a debug build so PRs still verify.
+      - name: Decode release keystore (if secrets are set)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            {
+              echo "RELEASE_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore"
+              echo "RELEASE_STORE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}"
+              echo "RELEASE_KEY_ALIAS=${{ secrets.ANDROID_KEY_ALIAS }}"
+              echo "RELEASE_KEY_PASSWORD=${{ secrets.ANDROID_KEY_PASSWORD }}"
+            } >> "$GITHUB_ENV"
+            echo "Release signing key loaded."
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set - building debug APK instead."
+          fi
+
+      # A tagged release must never ship a debug/unsigned APK.
+      - name: Require signing secrets for tagged releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_FILE" ]; then
+            echo "::error::Release signing secrets are not set (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_PASSWORD, ANDROID_KEY_ALIAS). Refusing to publish an unsigned release. See release-signing/SETUP-SECRETS.txt."
+            exit 1
+          fi
 
       # GitHub's Ubuntu runners ship the Android SDK + cmdline-tools at
       # $ANDROID_HOME. Install the exact packages this project needs with
@@ -53,15 +106,42 @@ jobs:
       - name: Sync Capacitor (web assets + native project)
         run: npx cap sync android
 
-      - name: Build debug APK
+      - name: Build APK (signed release when key available, else debug)
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          if [ -n "$RELEASE_KEYSTORE_FILE" ]; then
+            ./gradlew assembleRelease --stacktrace
+          else
+            ./gradlew assembleDebug --stacktrace
+          fi
+
+      - name: Stage APK
+        run: |
+          mkdir -p dist-apk
+          if [ -n "$RELEASE_KEYSTORE_FILE" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk dist-apk/antidetect-browser.apk
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk dist-apk/antidetect-browser.apk
+          fi
+          ls -la dist-apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v5
         with:
           name: antidetect-browser-android
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: dist-apk/antidetect-browser.apk
           if-no-files-found: error
+          retention-days: 30
+
+      # Tagged push: publish a GitHub Release with the signed APK attached.
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp dist-apk/antidetect-browser.apk "dist-apk/antidetect-browser-${GITHUB_REF_NAME}.apk"
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Multi-Profile Browser $GITHUB_REF_NAME" \
+            --generate-notes \
+            "dist-apk/antidetect-browser-${GITHUB_REF_NAME}.apk"
