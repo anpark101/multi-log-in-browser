@@ -1,4 +1,4 @@
-import type { Fingerprint } from '../types';
+import type { Fingerprint, ProfileCountry } from '../types';
 
 /**
  * Builds the deterministic JavaScript injected at document-start into every
@@ -9,14 +9,18 @@ import type { Fingerprint } from '../types';
  * is wrapped in try/catch: a page must never break because one API could
  * not be redefined.
  */
-export function buildSpoofScript(fp: Fingerprint): string {
+export function buildSpoofScript(fp: Fingerprint, country?: ProfileCountry): string {
+  // Country identity wins over the fingerprint mirror when provided, so
+  // timezone/languages/geolocation always agree with the profile country
+  // even for profiles created before the country feature existed.
+  const languages = country?.languages?.length ? country.languages : fp.languages;
   const cfg = {
     userAgent: fp.userAgent,
     platform: fp.platform,
     hardwareConcurrency: fp.hardwareConcurrency,
     deviceMemory: fp.deviceMemory,
-    languages: fp.languages,
-    language: fp.languages[0] ?? 'en-US',
+    languages,
+    language: languages[0] ?? 'en-US',
     screenWidth: fp.screenWidth,
     screenHeight: fp.screenHeight,
     availWidth: fp.availWidth,
@@ -25,7 +29,11 @@ export function buildSpoofScript(fp: Fingerprint): string {
     devicePixelRatio: fp.devicePixelRatio,
     webglVendor: fp.webglVendor,
     webglRenderer: fp.webglRenderer,
-    timezone: fp.timezone,
+    timezone: country?.timezone ?? fp.timezone,
+    timezoneOffset: country?.timezoneOffset ?? null,
+    latitude: country?.latitude ?? null,
+    longitude: country?.longitude ?? null,
+    accuracy: country?.accuracy ?? null,
     seed: fp.seed >>> 0,
     maxTouchPoints: fp.maxTouchPoints,
     isMobile: fp.os === 'android-mobile',
@@ -153,6 +161,56 @@ export function buildSpoofScript(fp: Fingerprint): string {
     patch(Date.prototype, 'getTimezoneOffset', function (orig) {
       return function () { return offsetFor(CFG.timezone, this); };
     });
+  } catch (e) {}
+
+  /* ---------------- geolocation (profile country) ---------------- */
+  try {
+    if (CFG.latitude !== null && CFG.longitude !== null && navigator.geolocation) {
+      var makePosition = function () {
+        return {
+          coords: {
+            latitude: CFG.latitude,
+            longitude: CFG.longitude,
+            accuracy: CFG.accuracy || 10000,
+            altitude: null,
+            altitudeAccuracy: null,
+            heading: null,
+            speed: null,
+            toJSON: function () {
+              return {
+                latitude: this.latitude, longitude: this.longitude,
+                accuracy: this.accuracy, altitude: this.altitude,
+                altitudeAccuracy: this.altitudeAccuracy, heading: this.heading,
+                speed: this.speed
+              };
+            }
+          },
+          timestamp: Date.now()
+        };
+      };
+      var geo = navigator.geolocation;
+      var geoError = function () {
+        var err = new Error('Position unavailable');
+        err.code = 2; err.PERMISSION_DENIED = 1; err.POSITION_UNAVAILABLE = 2; err.TIMEOUT = 3;
+        return err;
+      };
+      patch(geo, 'getCurrentPosition', function () {
+        return function (success, error, options) {
+          if (typeof success === 'function') setTimeout(function () { success(makePosition()); }, 0);
+          else if (typeof error === 'function') setTimeout(function () { error(geoError()); }, 0);
+        };
+      });
+      patch(geo, 'watchPosition', function () {
+        var watchId = 1;
+        return function (success, error, options) {
+          if (typeof success === 'function') setTimeout(function () { success(makePosition()); }, 0);
+          return ++watchId;
+        };
+      });
+      patch(geo, 'clearWatch', function () {
+        return function () {};
+      });
+    }
   } catch (e) {}
 
   /* ---------------- canvas noise ---------------- */

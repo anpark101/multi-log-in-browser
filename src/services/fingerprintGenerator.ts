@@ -1,4 +1,4 @@
-import type { Fingerprint, OsType } from '../types';
+import type { Fingerprint, OsType, ProfileCountry } from '../types';
 
 /**
  * Deterministic, realistic fingerprint generation.
@@ -272,4 +272,18 @@ export function generateFingerprint(os: OsType, seed?: number): Fingerprint {
 
 export function randomizeFingerprint(os: OsType): Fingerprint {
   return generateFingerprint(os);
+}
+
+/**
+ * Align a fingerprint to a country identity: timezone and browser
+ * languages follow the country (GoLogin-style), while the UA/platform/
+ * hardware/WebGL identity stays coherent with the chosen OS. The seed
+ * is preserved so canvas/audio noise remains stable for the profile.
+ */
+export function alignFingerprintToCountry(fp: Fingerprint, country: ProfileCountry): Fingerprint {
+  return {
+    ...fp,
+    timezone: country.timezone,
+    languages: [...country.languages],
+  };
 }

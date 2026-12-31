@@ -2,6 +2,14 @@ export type OsType = 'android-mobile' | 'windows' | 'macos';
 
 export type ProxyProtocol = 'none' | 'http' | 'https' | 'socks5' | 'socks4';
 
+/**
+ * How a profile's location identity is produced (GoLogin-style):
+ * - 'proxy':      route through the profile's proxy AND spoof to its country
+ * - 'spoof-only': spoof GPS/timezone/locale to the country while routing
+ *                 over the current connection / external VPN (no proxy)
+ */
+export type LocationMode = 'proxy' | 'spoof-only';
+
 export interface Fingerprint {
   os: OsType;
   userAgent: string;
@@ -33,6 +41,42 @@ export interface ProfileProxy {
   savedProxyId?: string;
 }
 
+/** A country's preset city with realistic coordinates. */
+export interface CountryCity {
+  name: string;
+  lat: number;
+  lon: number;
+  accuracy: number;
+}
+
+export interface CountryPreset {
+  /** ISO 3166-1 alpha-2, e.g. "US". */
+  code: string;
+  name: string;
+  flag: string;
+  timezone: string;
+  /** Standard-time UTC offset in minutes (display aid; Intl handles DST). */
+  timezoneOffset: number;
+  languages: string[];
+  acceptLanguage: string;
+  cities: CountryCity[];
+}
+
+/** The concrete location identity stored on a profile. */
+export interface ProfileCountry {
+  countryCode: string;
+  countryName: string;
+  flag: string;
+  city: string;
+  timezone: string;
+  timezoneOffset: number;
+  languages: string[];
+  acceptLanguage: string;
+  latitude: number;
+  longitude: number;
+  accuracy: number;
+}
+
 export interface Profile {
   id: string;
   name: string;
@@ -41,6 +85,10 @@ export interface Profile {
   tags: string[];
   proxy: ProfileProxy;
   fingerprint: Fingerprint;
+  country: ProfileCountry;
+  /** Container accent color (Firefox-style containers), a hex string. */
+  containerColor: string;
+  locationMode: LocationMode;
   createdAt: number;
   updatedAt: number;
   lastLaunchedAt?: number;
@@ -92,6 +140,33 @@ export interface ProxyTestResult {
   latencyMs: number;
   message: string;
 }
+
+export interface DetectedCountry {
+  ok: boolean;
+  message?: string;
+  countryCode?: string;
+  countryName?: string;
+  city?: string;
+  timezone?: string;
+  latitude?: number;
+  longitude?: number;
+  query?: string;
+  isp?: string;
+}
+
+/** Firefox-style container accent colors offered in the editor. */
+export const CONTAINER_COLORS: string[] = [
+  '#FF9400',
+  '#FF298A',
+  '#9059FF',
+  '#0060DF',
+  '#00B3B3',
+  '#EB0000',
+  '#12BC00',
+  '#FFD02F',
+];
+
+export const DEFAULT_CONTAINER_COLOR = '#9059FF';
 
 export const DIRECT_PROXY: ProfileProxy = {
   protocol: 'none',

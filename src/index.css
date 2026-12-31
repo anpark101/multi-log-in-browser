@@ -9,8 +9,8 @@
     height: 100%;
   }
   body {
-    /* Firefox dark window canopy */
-    @apply bg-ink text-[#fbfbfe] antialiased;
+    /* Firefox Fenix dark canvas */
+    @apply bg-ink text-[#FBFBFE] antialiased;
     font-family: ui-sans-system, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
     padding-bottom: env(safe-area-inset-bottom);
     overscroll-behavior-y: none;
@@ -18,45 +18,77 @@
 }
 
 @layer components {
-  /* Firefox address bar: full pill on the elevated surface */
+  /* Firefox address/search pill on the input surface */
   .address-bar {
-    @apply flex items-center gap-2 rounded-full border border-transparent bg-panel2 px-3.5 py-2.5 text-sm text-[#fbfbfe] placeholder-[#8f8f9a] outline-none transition focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25;
+    @apply flex items-center gap-2 rounded-full border border-[#3A3944] bg-input px-3.5 py-2.5 text-sm text-[#FBFBFE] placeholder-[#8F8F9D] outline-none transition focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/40;
   }
   .address-input {
-    @apply min-w-0 flex-1 bg-transparent text-sm text-[#fbfbfe] outline-none placeholder-[#8f8f9a];
+    @apply min-w-0 flex-1 bg-transparent text-sm text-[#FBFBFE] outline-none placeholder-[#8F8F9D];
   }
 
   .input {
-    @apply w-full rounded-lg border border-transparent bg-panel2 px-3 py-2.5 text-sm text-[#fbfbfe] placeholder-[#8f8f9a] outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/25;
+    @apply w-full rounded-lg border border-[#3A3944] bg-input px-3 py-2.5 text-sm text-[#FBFBFE] placeholder-[#8F8F9D] outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/40;
   }
   .input-error {
     @apply border-red-500 focus:border-red-500 focus:ring-red-500/30;
   }
   .label {
-    @apply mb-1 block text-[11px] font-semibold uppercase tracking-wider text-fxtextdim;
+    @apply mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[#8F8F9D];
   }
 
-  /* Firefox primary button: orange, dark text */
+  /* Firefox primary button: blue */
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-4 py-2.5 text-sm font-bold text-[#1c1b22] transition hover:bg-[#ff8359] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent px-4 py-2.5 text-sm font-bold text-white transition hover:bg-accentactive active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40;
   }
   .btn-ghost {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-panel2 px-3 py-2 text-xs font-semibold text-[#fbfbfe] transition hover:bg-[#3a3a42] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#3A3944] bg-panel px-3 py-2 text-xs font-semibold text-[#FBFBFE] transition hover:bg-input active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40;
   }
   .btn-danger {
     @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#5a2b2b] bg-[#3a2222] px-3 py-2 text-xs font-semibold text-[#ffb4b4] transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40;
   }
   .chip {
-    @apply inline-flex items-center gap-1 rounded-md bg-panel2 px-2 py-0.5 text-[10px] font-semibold text-fxtextdim;
+    @apply inline-flex items-center gap-1 rounded-md bg-input px-2 py-0.5 text-[10px] font-semibold text-[#CFCFD8];
   }
 
   /* Firefox tab-count button: square outline with the count inside */
   .tab-count {
-    @apply inline-flex h-6 min-w-6 items-center justify-center rounded-md border-[1.5px] border-fxtextdim px-1 text-[11px] font-bold leading-none text-[#fbfbfe];
+    @apply inline-flex h-6 min-w-6 items-center justify-center rounded-md border-[1.5px] border-[#CFCFD8] px-1 text-[11px] font-bold leading-none text-[#FBFBFE];
   }
 
   /* Firefox settings/panel row card */
   .fx-card {
-    @apply rounded-2xl border border-line/60 bg-panel shadow-tab;
+    @apply rounded-2xl border border-[#3A3944] bg-panel shadow-card;
+  }
+
+  /* Fenix container card: elevated surface, 12px radius, left accent bar */
+  .container-card {
+    @apply relative overflow-hidden rounded-xl border border-[#3A3944] bg-panel shadow-card;
+  }
+
+  /* Brand gradient text (Firefox fox gradient) */
+  .brand-text {
+    background: linear-gradient(135deg, #FF9400 0%, #FF298A 50%, #9059FF 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .brand-bar {
+    background: linear-gradient(135deg, #FF9400 0%, #FF298A 50%, #9059FF 100%);
+  }
+
+  /* Bottom sheet slide-up */
+  .animate-sheet {
+    animation: sheet-up 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(48px);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
   }
 }
