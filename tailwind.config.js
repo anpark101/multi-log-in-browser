@@ -4,31 +4,24 @@ export default {
   darkMode: 'class',
   theme: {
     extend: {
-      // Firefox for Android (Fenix) dark palette — exact tokens.
+      // Firefox for Android (Fenix) dark palette — flat, matte surfaces
+      // separated by shade steps, never shadows or gradients.
       colors: {
         ink: '#1C1B22', // app canvas
-        panel: '#2B2A33', // elevated surface (cards, bottom bar, sheet)
+        panel: '#2B2A33', // primary surface (lists, bottom bar, sheets)
         panel2: '#2B2A33',
-        input: '#42414D', // search pill / inputs
-        line: '#3A3944', // 1px borders
-        accent: '#0060DF', // Firefox blue primary
+        input: '#42414D', // pill / input surface
+        line: '#38383D', // single hairline divider color
+        accent: '#0060DF', // Firefox blue (primary actions, switches)
         accentactive: '#054096',
         highlight: '#80EBFF',
-        brand1: '#FF9400',
-        brand2: '#FF298A',
-        brand3: '#9059FF',
-        shield: '#A470FF',
+        shield: '#A470FF', // tracking/fingerprint shield (only colored icon besides logo)
         fxtext: '#FBFBFE',
         fxtextdim: '#CFCFD8',
         fxtextfaint: '#8F8F9D',
       },
-      backgroundImage: {
-        brandgrad: 'linear-gradient(135deg,#FF9400 0%,#FF298A 50%,#9059FF 100%)',
-      },
-      boxShadow: {
-        sheet: '0 -12px 40px rgba(0,0,0,0.55)',
-        tab: '0 1px 2px rgba(0,0,0,0.35)',
-        card: '0 2px 10px rgba(0,0,0,0.35)',
+      fontFamily: {
+        sans: ['Inter', 'Roboto', 'system-ui', '-apple-system', '"Segoe UI"', 'sans-serif'],
       },
     },
   },

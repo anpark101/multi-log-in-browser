@@ -282,9 +282,9 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70" role="dialog" aria-modal="true">
       <button type="button" aria-label="Close" className="absolute inset-0 cursor-default" onClick={onClose} />
-      <div className="animate-sheet relative flex max-h-[94dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-[#3A3944] bg-panel shadow-sheet">
+      <div className="animate-sheet relative flex max-h-[94dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-panel">
         <div className="flex justify-center pt-2" aria-hidden="true">
-          <span className="h-1 w-10 rounded-full bg-[#42414D]" />
+          <span className="h-[4px] w-9 rounded-full bg-[#5B5B66]" />
         </div>
         <div className="flex items-center justify-between px-4 py-3">
           <div className="min-w-0">
@@ -294,7 +294,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
               {draft.locationMode === 'proxy' ? 'Country + Proxy' : 'Spoof-Only'}
             </p>
           </div>
-          <button type="button" onClick={onClose} className="rounded-full border border-[#3A3944] bg-input p-2 text-[#FBFBFE]" aria-label="Close sheet">
+          <button type="button" onClick={onClose} className="rounded-full bg-input p-2 text-[#FBFBFE]" aria-label="Close sheet">
             <X size={16} />
           </button>
         </div>
@@ -316,7 +316,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
           ))}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto border-t border-[#3A3944] px-4 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto border-t border-[#38383D] px-4 py-4">
           {error && (
             <div className="mb-3 rounded-xl border border-red-800 bg-red-950/60 px-3 py-2 text-xs text-red-300" role="alert">
               {error}
@@ -374,8 +374,8 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
                       aria-pressed={draft.os === id}
                       className={`flex flex-col items-center gap-1 rounded-xl border px-2 py-3 text-xs font-semibold transition active:scale-[0.98] ${
                         draft.os === id
-                          ? 'border-accent bg-accent/15 text-[#80EBFF]'
-                          : 'border-[#3A3944] bg-input text-[#FBFBFE]'
+                          ? 'bg-[#363540] text-[#FBFBFE]'
+                          : 'border-[#38383D] bg-input text-[#FBFBFE]'
                       }`}
                     >
                       <Icon size={18} />
@@ -394,8 +394,8 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
                     aria-pressed={draft.locationMode === 'proxy'}
                     className={`rounded-xl border px-3 py-2.5 text-left transition active:scale-[0.98] ${
                       draft.locationMode === 'proxy'
-                        ? 'border-accent bg-accent/15'
-                        : 'border-[#3A3944] bg-input'
+                        ? 'bg-[#363540]'
+                        : 'border-[#38383D] bg-input'
                     }`}
                   >
                     <span className="block text-xs font-bold text-[#FBFBFE]">Country + Proxy</span>
@@ -407,8 +407,8 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
                     aria-pressed={draft.locationMode === 'spoof-only'}
                     className={`rounded-xl border px-3 py-2.5 text-left transition active:scale-[0.98] ${
                       draft.locationMode === 'spoof-only'
-                        ? 'border-accent bg-accent/15'
-                        : 'border-[#3A3944] bg-input'
+                        ? 'bg-[#363540]'
+                        : 'border-[#38383D] bg-input'
                     }`}
                   >
                     <span className="block text-xs font-bold text-[#FBFBFE]">Spoof-Only</span>
@@ -428,7 +428,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
                   autoCapitalize="off"
                   autoCorrect="off"
                 />
-                <div className="mt-2 max-h-44 overflow-y-auto rounded-xl border border-[#3A3944] bg-input" role="listbox" aria-label="Countries">
+                <div className="mt-2 max-h-44 overflow-y-auto rounded-xl bg-input" role="listbox" aria-label="Countries">
                   {matchingCountries.length === 0 ? (
                     <p className="px-3 py-3 text-xs text-[#8F8F9D]">No countries match “{countryQuery}”.</p>
                   ) : (
@@ -467,8 +467,8 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
                       aria-pressed={country.city === city.name}
                       className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-xs font-semibold transition active:scale-[0.98] ${
                         country.city === city.name
-                          ? 'border-accent bg-accent text-white'
-                          : 'border-[#3A3944] bg-input text-[#CFCFD8]'
+                          ? 'bg-accent text-white'
+                          : 'border-[#38383D] bg-input text-[#CFCFD8]'
                       }`}
                     >
                       <MapPin size={11} /> {city.name}
@@ -477,7 +477,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[#3A3944] bg-input px-3 py-2.5 text-[11px] leading-relaxed text-[#CFCFD8]">
+              <div className="rounded-xl bg-input px-3 py-2.5 text-[11px] leading-relaxed text-[#CFCFD8]">
                 <p>
                   <span className="font-semibold text-[#FBFBFE]">Timezone:</span> {country.timezone} ({formatTimezoneOffset(country.timezoneOffset)})
                 </p>
@@ -532,7 +532,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
                     onClick={() => changeLocationMode('spoof-only')}
                     aria-pressed={draft.locationMode === 'spoof-only'}
                     className={`rounded-xl border px-3 py-2.5 text-left transition active:scale-[0.98] ${
-                      draft.locationMode === 'spoof-only' ? 'border-accent bg-accent/15' : 'border-[#3A3944] bg-input'
+                      draft.locationMode === 'spoof-only' ? 'bg-[#363540]' : 'border-[#38383D] bg-input'
                     }`}
                   >
                     <span className="block text-xs font-bold text-[#FBFBFE]">None / System VPN</span>
@@ -543,7 +543,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
                     onClick={() => changeLocationMode('proxy')}
                     aria-pressed={draft.locationMode === 'proxy'}
                     className={`rounded-xl border px-3 py-2.5 text-left transition active:scale-[0.98] ${
-                      draft.locationMode === 'proxy' ? 'border-accent bg-accent/15' : 'border-[#3A3944] bg-input'
+                      draft.locationMode === 'proxy' ? 'bg-[#363540]' : 'border-[#38383D] bg-input'
                     }`}
                   >
                     <span className="block text-xs font-bold text-[#FBFBFE]">Proxy</span>
@@ -677,7 +677,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
                 <Globe size={15} /> {matching ? 'Detecting exit country…' : 'Check Proxy & Auto-Match Country'}
               </button>
               {matchMessage && (
-                <p className="rounded-xl border border-[#3A3944] bg-input px-3 py-2 text-xs leading-relaxed text-[#CFCFD8]" role="status">
+                <p className="rounded-xl bg-input px-3 py-2 text-xs leading-relaxed text-[#CFCFD8]" role="status">
                   {matchMessage}
                 </p>
               )}
@@ -690,7 +690,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
 
           {tab === 'fingerprint' && (
             <div className="space-y-4">
-              <div className="flex items-center gap-2 rounded-xl border border-[#3A3944] bg-input px-3 py-2">
+              <div className="flex items-center gap-2 rounded-xl bg-input px-3 py-2">
                 <Globe size={16} className="shrink-0 text-[#A470FF]" />
                 <div className="min-w-0">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8F8F9D]">User-Agent</p>
@@ -698,7 +698,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[#3A3944] bg-input px-3 py-2 text-xs">
+              <div className="rounded-xl bg-input px-3 py-2 text-xs">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8F8F9D]">WebGL</p>
                 <p className="mt-0.5 text-[#FBFBFE]">{fp.webglVendor}</p>
                 <p className="mt-0.5 break-words text-[#CFCFD8]">{fp.webglRenderer}</p>
@@ -719,16 +719,16 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
                   ['WebRTC', 'Filtered · host/mDNS hidden'],
                   ['Seed', String(fp.seed)],
                 ].map(([k, v]) => (
-                  <div key={k} className="rounded-xl border border-[#3A3944] bg-input px-3 py-2">
+                  <div key={k} className="rounded-xl bg-input px-3 py-2">
                     <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8F8F9D]">{k}</p>
                     <p className="mt-0.5 truncate font-medium text-[#FBFBFE]" title={v}>{v}</p>
                   </div>
                 ))}
               </div>
 
-              <div className="rounded-xl border border-[#3A3944] bg-input px-3 py-2 text-xs leading-relaxed text-[#CFCFD8]">
+              <div className="rounded-xl bg-input px-3 py-2 text-xs leading-relaxed text-[#CFCFD8]">
                 <p className="flex items-center gap-1.5 font-semibold text-[#FBFBFE]">
-                  <Lock size={12} className="text-[#A470FF]" /> WebRTC mode: Filtered
+                  <Lock size={12} className="text-[#CFCFD8]" /> WebRTC mode: Filtered
                 </p>
                 <p className="mt-1">
                   Local/host ICE candidates and mDNS names are stripped from SDP, so WebRTC cannot
@@ -747,7 +747,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
 
               <button
                 type="button"
-                className="flex w-full items-center justify-between rounded-xl border border-[#3A3944] bg-input px-3 py-2.5 text-sm font-semibold text-[#FBFBFE]"
+                className="flex w-full items-center justify-between rounded-xl bg-input px-3 py-2.5 text-sm font-semibold text-[#FBFBFE]"
                 onClick={() => setShowFpDetails((v) => !v)}
                 aria-expanded={showFpDetails}
               >
@@ -755,7 +755,7 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
                 <ChevronDown size={16} className={`transition-transform ${showFpDetails ? 'rotate-180' : ''}`} />
               </button>
               {showFpDetails && (
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-xl border border-[#3A3944] bg-black/50 p-3 text-[10px] leading-relaxed text-[#80EBFF]">
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-xl  bg-black/50 p-3 text-[10px] leading-relaxed text-[#80EBFF]">
                   {`navigator.userAgent = "${fp.userAgent}"
 navigator.platform = "${fp.platform}"
 navigator.hardwareConcurrency = ${fp.hardwareConcurrency}
@@ -776,7 +776,7 @@ WebRTC: host/mDNS candidates filtered, relay preserved`}
           )}
         </div>
 
-        <div className="flex gap-2 border-t border-[#3A3944] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="flex gap-2 border-t border-[#38383D] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <button type="button" className="btn-ghost flex-1" onClick={onClose}>Cancel</button>
           <button type="button" className="btn-primary flex-[2]" onClick={handleSave}>
             {isNew ? 'Create Profile' : 'Save Profile'}

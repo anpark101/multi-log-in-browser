@@ -1,10 +1,15 @@
 package com.multiprofile.antidetect
 
 import android.app.ActivityManager
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -32,7 +37,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.PopupWindow
+import android.widget.Switch
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -80,6 +85,13 @@ class BrowserActivity : AppCompatActivity() {
     private lateinit var urlEdit: EditText
     private lateinit var progressBar: ProgressBar
     private lateinit var toolbar: LinearLayout
+    private lateinit var toolbarRow: LinearLayout
+    private lateinit var rootLayout: CoordinatorLayout
+    private lateinit var webViewLp: CoordinatorLayout.LayoutParams
+    private lateinit var sheetScrim: View
+    private lateinit var sheetPanel: LinearLayout
+    private var toolbarAnimator: ValueAnimator? = null
+    private var menuSwitchSync: Boolean = false
     private lateinit var miniPill: View
     private lateinit var edgeZone: View
 
@@ -104,6 +116,8 @@ class BrowserActivity : AppCompatActivity() {
     private var webglRenderer: String = ""
     private var osName: String = ""
     private var profileLabel: String = ""
+    private var profileIndex: Int = -1
+    private var profileCount: Int = 1
 
     private var proxyHost: String = ""
     private var proxyPort: Int = 0
@@ -300,6 +314,8 @@ class BrowserActivity : AppCompatActivity() {
         webglRenderer = launch?.optString("webglRenderer") ?: ""
         osName = launch?.optString("osLabel") ?: ""
         profileLabel = launch?.optString("profileName") ?: ""
+        profileIndex = launch?.optInt("profileIndex", -1) ?: -1
+        profileCount = launch?.optInt("profileCount", 1) ?: 1
 
         if (relaunchInFreshProcessIfNeeded()) {
             return
@@ -402,6 +418,7 @@ class BrowserActivity : AppCompatActivity() {
 
     private fun buildUi() {
         val root = CoordinatorLayout(this).apply {
+            rootLayout = this
             setBackgroundColor(Color.parseColor("#1C1B22"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -409,12 +426,14 @@ class BrowserActivity : AppCompatActivity() {
             )
         }
 
-        // WebView fills 100% of the viewport (edge-to-edge).
+        // WebView fills the viewport; its height shrinks by the toolbar
+        // height while the toolbar is shown (see animateToolbarVisible).
+        webViewLp = CoordinatorLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
         webView = WebView(this).apply {
-            layoutParams = CoordinatorLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            )
+            layoutParams = webViewLp
             // Scroll-driven toolbar hide/show (nested scrolling handled by
             // the parent CoordinatorLayout too, this listener is the
             // reliable WebView scroll signal).
@@ -429,18 +448,21 @@ class BrowserActivity : AppCompatActivity() {
         }
         root.addView(webView)
 
-        // Thin top progress bar (#9059FF).
+        // 2dp progress bar (#9059FF -> #0060DF gradient), docked at the
+        // top edge of the bottom toolbar; GONE when loading finishes.
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
             visibility = View.GONE
-            progressDrawable = ColorDrawable(Color.parseColor("#9059FF"))
+            val gradient = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#9059FF"), Color.parseColor("#0060DF")),
+            )
+            val clip = ClipDrawable(gradient, Gravity.START, ClipDrawable.HORIZONTAL)
+            val layer = LayerDrawable(arrayOf(clip))
+            layer.setId(0, android.R.id.progress)
+            progressDrawable = layer
         }
-        val progressLp = CoordinatorLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(3),
-        ).apply { gravity = Gravity.TOP }
-        root.addView(progressBar, progressLp)
 
         // Bottom-edge gesture zone (24dp): swipe-up or tap restores the
         // toolbar while it is hidden / full-screen locked. Sits below the
@@ -458,14 +480,14 @@ class BrowserActivity : AppCompatActivity() {
         ).apply { gravity = Gravity.BOTTOM }
         root.addView(edgeZone, edgeLp)
 
-        // Translucent mini pill handle (36dp × 5dp), shown while the
-        // toolbar is hidden: colors #9059FF / #42414D at 45% opacity.
+        // Translucent mini pill handle (32dp x 4dp), shown while the
+        // toolbar is hidden: #CFCFD8 at 30% alpha.
         miniPill = View(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(3).toFloat()
-                setColor(Color.parseColor("#9059FF"))
-                alpha = (0.45f * 255).toInt()
+                cornerRadius = dp(2).toFloat()
+                setColor(Color.parseColor("#CFCFD8"))
+                alpha = (0.30f * 255).toInt()
             }
             visibility = View.GONE
             contentDescription = "Show toolbar"
@@ -474,13 +496,13 @@ class BrowserActivity : AppCompatActivity() {
                 showToolbar()
             }
         }
-        val pillLp = CoordinatorLayout.LayoutParams(dp(36), dp(5)).apply {
+        val pillLp = CoordinatorLayout.LayoutParams(dp(32), dp(4)).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             bottomMargin = dp(8)
         }
         root.addView(miniPill, pillLp)
 
-        // Bottom toolbar: 1px top border #3A3944 on #2B2A33.
+        // Fenix bottom toolbar: hairline, progress, then the row.
         toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#2B2A33"))
@@ -490,59 +512,52 @@ class BrowserActivity : AppCompatActivity() {
             ).apply { gravity = Gravity.BOTTOM }
         }
         val divider = View(this).apply {
-            setBackgroundColor(Color.parseColor("#3A3944"))
+            setBackgroundColor(Color.parseColor("#38383D"))
         }
         toolbar.addView(
             divider,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1),
         )
+        toolbar.addView(
+            progressBar,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)),
+        )
 
         val barRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setPadding(dp(10), dp(8), dp(6), dp(8))
         }
+        toolbarRow = barRow
 
-        // Fingerprint shield icon (#A470FF) → identity pop-up.
-        val shieldButton = Button(this).apply {
-            text = "🛡️"
-            textSize = 16f
-            contentDescription = "Fingerprint shield details"
-            setTextColor(Color.parseColor("#A470FF"))
-            background = roundedBg("#2B2A33", 999)
-            minimumWidth = 0
-            minimumHeight = 0
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            setOnClickListener { showShieldPopup(it) }
-        }
-        barRow.addView(
-            shieldButton,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-
-        // URL pill (#42414D rounded-full): lock + editable domain/URL.
+        // URL pill (#42414D, 8dp radius, 40dp): shield | domain | flag.
         val urlPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBg("#42414D", 999)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = roundedBg("#42414D", 8)
+            setPadding(dp(10), 0, dp(10), 0)
         }
-        val lockLabel = TextView(this).apply {
-            text = "🔒"
-            textSize = 11f
+        val shieldIcon = TextView(this).apply {
+            text = "🛡️"
+            textSize = 15f
+            setTextColor(Color.parseColor("#A470FF"))
+            contentDescription = "Fingerprint shield details"
+            setPadding(0, 0, dp(6), 0)
+            isClickable = true
+            setOnClickListener { showShieldSheet() }
         }
-        urlPill.addView(lockLabel)
+        urlPill.addView(shieldIcon)
         urlEdit = EditText(this).apply {
             hint = "Enter URL"
             setHintTextColor(Color.parseColor("#8F8F9D"))
             setTextColor(Color.parseColor("#FBFBFE"))
-            textSize = 13f
+            textSize = 14f
             background = null
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             setSingleLine(true)
             minimumWidth = 0
-            setPadding(dp(4), 0, 0, 0)
+            setPadding(dp(2), 0, 0, 0)
             setText(startUrl)
             setOnFocusChangeListener { _, focused ->
                 if (focused) {
@@ -568,57 +583,87 @@ class BrowserActivity : AppCompatActivity() {
             urlEdit,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
-        val urlLp = LinearLayout.LayoutParams(
-            0,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            1f,
-        ).apply { marginStart = dp(4); marginEnd = dp(4) }
+        val flagBadge = TextView(this).apply {
+            text = countryFlag
+            textSize = 14f
+            setPadding(dp(6), 0, 0, 0)
+            visibility = if (countryFlag.isBlank()) View.GONE else View.VISIBLE
+            contentDescription = "Profile country $countryName"
+        }
+        urlPill.addView(flagBadge)
+        val urlLp = LinearLayout.LayoutParams(0, dp(40), 1f)
         barRow.addView(urlPill, urlLp)
 
-        // Container + country pill, e.g. "🇩🇪 Work".
-        val containerPill = TextView(this).apply {
-            val label = listOf(countryFlag, shortProfileName())
-                .filter { it.isNotBlank() }
-                .joinToString(" ")
-                .ifBlank { profileId }
-            text = label
+        // Square profile counter box (22dp, ~1.8dp white stroke, 4dp radius).
+        val squareBox = TextView(this).apply {
+            text = if (profileIndex >= 0) (profileIndex + 1).toString() else profileCount.toString()
             setTextColor(Color.parseColor("#FBFBFE"))
             textSize = 11f
-            maxLines = 1
-            setSingleLine(true)
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            // Cap the pill width so it can never starve the URL pill —
-            // the address bar gets all remaining space in the row.
-            setMaxWidth(dp(96))
-            background = roundedBg("#9059FF", 999)
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            contentDescription = "Container $label"
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(4).toFloat()
+                setColor(Color.TRANSPARENT)
+                setStroke(
+                    (1.8f * resources.displayMetrics.density).toInt().coerceAtLeast(1),
+                    Color.parseColor("#FBFBFE"),
+                )
+            }
+            contentDescription = "Switch container or exit profile"
+            isClickable = true
+            setOnClickListener { showProfileBoxSheet() }
         }
-        barRow.addView(containerPill)
+        val squareLp = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginStart = dp(10) }
+        barRow.addView(squareBox, squareLp)
 
-        // ⋮ overflow menu.
         val menuButton = Button(this).apply {
             text = "⋮"
-            textSize = 18f
+            textSize = 20f
             setTextColor(Color.parseColor("#FBFBFE"))
-            background = roundedBg("#2B2A33", 999)
+            background = null
             minimumWidth = 0
             minimumHeight = 0
             contentDescription = "Menu"
-            setPadding(dp(8), dp(5), dp(8), dp(5))
-            setOnClickListener { showBrowserMenu(it) }
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            setOnClickListener { showMenuSheet() }
         }
         barRow.addView(menuButton)
 
         toolbar.addView(barRow)
         root.addView(toolbar)
 
+        // Bottom-sheet host (shield info, profile box, overflow menu).
+        sheetScrim = View(this).apply {
+            setBackgroundColor(Color.argb(150, 0, 0, 0))
+            visibility = View.GONE
+            isClickable = true
+            setOnClickListener { hideSheetPanel() }
+        }
+        root.addView(
+            sheetScrim,
+            CoordinatorLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        sheetPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = sheetTopBg()
+            setPadding(dp(16), dp(6), dp(16), dp(20))
+            visibility = View.GONE
+        }
+        val sheetLp = CoordinatorLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { gravity = Gravity.BOTTOM }
+        root.addView(sheetPanel, sheetLp)
+
         // Keep the toolbar clear of the gesture/navigation inset while
         // still drawing edge-to-edge behind the system bars.
         var baseBottomPad: Int = -1
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val row = toolbar.getChildAt(1)
+            val row = toolbarRow
             if (row != null) {
                 if (baseBottomPad < 0) baseBottomPad = row.paddingBottom
                 row.setPadding(
@@ -631,6 +676,10 @@ class BrowserActivity : AppCompatActivity() {
             insets
         }
 
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (toolbarAnimator?.isRunning != true) adjustWebViewHeight()
+        }
+        root.post { adjustWebViewHeight() }
         setContentView(root)
     }
 
@@ -670,19 +719,147 @@ class BrowserActivity : AppCompatActivity() {
         if (locked) fullScreenLocked = true
         if (!toolbarVisible) return
         toolbarVisible = false
-        val target = toolbar.height.toFloat().coerceAtLeast(dp(48).toFloat())
-        toolbar.animate().translationY(target).setDuration(220)
-            .withEndAction { if (!toolbarVisible) toolbar.visibility = View.INVISIBLE }
-            .start()
+        hideSheetPanel()
         miniPill.visibility = View.VISIBLE
+        animateToolbarVisible(false)
     }
 
     private fun showToolbar() {
-        if (toolbarVisible && toolbar.translationY == 0f) return
         toolbarVisible = true
-        toolbar.visibility = View.VISIBLE
-        toolbar.animate().translationY(0f).setDuration(200).start()
         miniPill.visibility = View.GONE
+        animateToolbarVisible(true)
+    }
+
+    /** Resize the WebView so its bottom is never covered by the toolbar. */
+    private fun adjustWebViewHeight() {
+        if (!::rootLayout.isInitialized || !::webView.isInitialized || !::toolbar.isInitialized) return
+        val fullH = rootLayout.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val h = if (toolbarVisible) (fullH - toolbar.height).coerceAtLeast(0) else fullH
+        if (h > 0 && webViewLp.height != h) {
+            webViewLp.height = h
+            webView.layoutParams = webViewLp
+        }
+    }
+
+    private fun animateToolbarVisible(visible: Boolean) {
+        val fullH = rootLayout.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val tbH = toolbar.height.coerceAtLeast(dp(56))
+        val fromTy = toolbar.translationY
+        val toTy = if (visible) 0f else tbH.toFloat()
+        val fromH = webViewLp.height.takeIf { it > 0 } ?: fullH
+        val toH = if (visible) (fullH - tbH).coerceAtLeast(0) else fullH
+        toolbarAnimator?.cancel()
+        toolbar.visibility = View.VISIBLE
+        val anim = ValueAnimator.ofFloat(0f, 1f).setDuration(220)
+        anim.addUpdateListener { a ->
+            val f = a.animatedValue as Float
+            toolbar.translationY = fromTy + (toTy - fromTy) * f
+            val h = (fromH + (toH - fromH) * f).toInt()
+            if (h > 0 && webViewLp.height != h) {
+                webViewLp.height = h
+                webView.layoutParams = webViewLp
+            }
+        }
+        anim.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                if (!visible) toolbar.visibility = View.INVISIBLE
+            }
+        })
+        anim.start()
+        toolbarAnimator = anim
+    }
+
+    // ------------------------------------------------------------------
+    // Fenix bottom sheets (shield info / profile box / overflow menu)
+    // ------------------------------------------------------------------
+
+    private fun sheetTopBg(): GradientDrawable {
+        val r = dp(16).toFloat()
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            setColor(Color.parseColor("#2B2A33"))
+        }
+    }
+
+    private fun hideSheetPanel() {
+        if (!::sheetPanel.isInitialized || sheetPanel.visibility != View.VISIBLE) return
+        exitInfoView = null
+        val h = sheetPanel.height.toFloat()
+        sheetPanel.animate().translationY(h).setDuration(180)
+            .withEndAction {
+                sheetPanel.visibility = View.GONE
+                sheetScrim.visibility = View.GONE
+            }
+            .start()
+    }
+
+    private fun showSheetPanel(build: (LinearLayout) -> Unit) {
+        exitInfoView = null
+        sheetPanel.removeAllViews()
+        val handleWrap = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(4), 0, dp(10))
+        }
+        handleWrap.addView(View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(2).toFloat()
+                setColor(Color.parseColor("#5B5B66"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(4))
+        })
+        sheetPanel.addView(handleWrap)
+        build(sheetPanel)
+        val widthSpec = View.MeasureSpec.makeMeasureSpec(
+            rootLayout.width.coerceAtLeast(1),
+            View.MeasureSpec.AT_MOST,
+        )
+        sheetPanel.measure(widthSpec, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        val h = sheetPanel.measuredHeight.toFloat()
+        sheetScrim.visibility = View.VISIBLE
+        sheetPanel.visibility = View.VISIBLE
+        sheetPanel.translationY = h
+        sheetPanel.animate().translationY(0f).setDuration(220).start()
+    }
+
+    private fun sheetTitle(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.parseColor("#FBFBFE"))
+        textSize = 16f
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        setPadding(0, 0, 0, dp(8))
+    }
+
+    private fun sheetLabelValue(label: String, value: String): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(5), 0, dp(5))
+        }
+        row.addView(TextView(this).apply {
+            this.text = label
+            setTextColor(Color.parseColor("#8F8F9D"))
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(dp(104), ViewGroup.LayoutParams.WRAP_CONTENT)
+        })
+        row.addView(TextView(this).apply {
+            this.text = value
+            setTextColor(Color.parseColor("#FBFBFE"))
+            textSize = 13f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        return row
+    }
+
+    private fun sheetActionRow(label: String, danger: Boolean = false, action: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            setTextColor(Color.parseColor(if (danger) "#FFB4B4" else "#FBFBFE"))
+            textSize = 14f
+            setPadding(dp(4), dp(11), dp(4), dp(11))
+            isClickable = true
+            setOnClickListener { action() }
+        }
     }
 
     private fun shortProfileName(): String {
@@ -873,82 +1050,6 @@ class BrowserActivity : AppCompatActivity() {
         }
     }
 
-    private fun showShieldPopup(anchor: View) {
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedBg("#2B2A33", 12)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-        }
-        val title = TextView(this).apply {
-            text = "🛡️ Fingerprint Shield"
-            setTextColor(Color.parseColor("#A470FF"))
-            textSize = 14f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }
-        container.addView(title)
-
-        val proxyLine = if (proxyHost.isNotBlank() && proxyProtocol != "none") {
-            "$proxyHost:$proxyPort (${proxyProtocol.uppercase()})"
-        } else {
-            "Direct / System VPN"
-        }
-        val rows = listOf(
-            "Location" to listOf(countryFlag, countryCity, countryName).filter { it.isNotBlank() }.joinToString(" "),
-            "Timezone" to listOf(timezoneName, formattedOffset()).filter { it.isNotBlank() }.joinToString(" "),
-            "GPS" to if (latitude != 0.0 || longitude != 0.0) {
-                String.format(Locale.US, "%.5f, %.5f", latitude, longitude)
-            } else {
-                "—"
-            },
-            "Proxy IP" to proxyLine,
-            "Spoofed OS" to osDisplayName(),
-            "WebGL renderer" to webglRenderer.ifBlank { "—" },
-            "Languages" to acceptLanguage.ifBlank { "—" },
-        )
-        val exitRow = TextView(this).apply {
-            text = "Exit IP:  checking…"
-            setTextColor(Color.parseColor("#CFCFD8"))
-            textSize = 12f
-            setPadding(0, dp(4), 0, 0)
-        }
-        exitInfoView = exitRow
-        for ((label, value) in rows) {
-            val row = TextView(this).apply {
-                text = "$label:  $value"
-                setTextColor(Color.parseColor("#CFCFD8"))
-                textSize = 12f
-                setPadding(0, dp(4), 0, 0)
-            }
-            container.addView(row)
-        }
-        container.addView(exitRow)
-        probeExitCountry()
-
-        container.measure(
-            View.MeasureSpec.makeMeasureSpec(dp(300), View.MeasureSpec.AT_MOST),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-        )
-        val popup = PopupWindow(
-            container,
-            container.measuredWidth.coerceAtLeast(dp(240)),
-            container.measuredHeight,
-            true,
-        ).apply {
-            elevation = dp(8).toFloat()
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            isOutsideTouchable = true
-            setOnDismissListener { exitInfoView = null }
-        }
-        popup.showAsDropDown(anchor, 0, -anchor.height - container.measuredHeight - dp(8), Gravity.START)
-    }
-
-    /**
-     * Probe the IP-geolocation country of the connection this profile is
-     * ACTUALLY exiting through (via its proxy when configured, otherwise
-     * direct / system VPN) and show it in the shield pop-up next to the
-     * spoofed country, so mismatches are obvious. Websites determine
-     * "country" primarily from this exit IP.
-     */
     private fun probeExitCountry() {
         Thread {
             var text = "Exit IP:  lookup failed"
@@ -1012,77 +1113,191 @@ class BrowserActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun showBrowserMenu(anchor: View) {
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedBg("#2B2A33", 12)
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-        }
-
-        lateinit var popup: PopupWindow
-        fun dismiss() {
-            if (popup.isShowing) popup.dismiss()
-        }
-
-        fun menuItem(label: String, enabled: Boolean = true, action: () -> Unit) {
-            val item = TextView(this).apply {
-                text = label
-                setTextColor(Color.parseColor(if (enabled) "#FBFBFE" else "#8F8F9D"))
+    private fun showShieldSheet() {
+        showSheetPanel { panel ->
+            panel.addView(sheetTitle("Enhanced Tracking & Fingerprint Protection"))
+            panel.addView(
+                sheetLabelValue(
+                    "Location",
+                    listOf(countryFlag, countryCity, countryName).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "—" },
+                ),
+            )
+            panel.addView(
+                sheetLabelValue(
+                    "Timezone",
+                    listOf(timezoneName, formattedOffset()).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "—" },
+                ),
+            )
+            panel.addView(
+                sheetLabelValue(
+                    "GPS",
+                    if (latitude != 0.0 || longitude != 0.0) {
+                        String.format(Locale.US, "%.5f, %.5f", latitude, longitude)
+                    } else {
+                        "—"
+                    },
+                ),
+            )
+            val proxyLine = if (proxyHost.isNotBlank() && proxyProtocol != "none") {
+                "$proxyHost:$proxyPort (${proxyProtocol.uppercase()})"
+            } else {
+                "Direct / System VPN"
+            }
+            panel.addView(sheetLabelValue("Proxy IP", proxyLine))
+            val exitRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(5), 0, dp(5))
+            }
+            exitRow.addView(TextView(this).apply {
+                text = "Exit IP"
+                setTextColor(Color.parseColor("#8F8F9D"))
+                textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(dp(104), ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+            val exitValue = TextView(this).apply {
+                text = "Checking…"
+                setTextColor(Color.parseColor("#FBFBFE"))
+                textSize = 13f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            exitInfoView = exitValue
+            exitRow.addView(exitValue)
+            panel.addView(exitRow)
+            probeExitCountry()
+            panel.addView(sheetLabelValue("Spoofed OS", osDisplayName()))
+            panel.addView(sheetLabelValue("WebGL", webglRenderer.ifBlank { "—" }))
+            panel.addView(sheetLabelValue("Languages", acceptLanguage.ifBlank { "—" }))
+            val switchBtn = TextView(this).apply {
+                text = "Switch Country"
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#FBFBFE"))
                 textSize = 14f
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                background = roundedBg("#2B2A33", 8)
-                isClickable = enabled
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                background = roundedBg("#42414D", 8)
+                setPadding(0, dp(12), 0, dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(12) }
+                isClickable = true
                 setOnClickListener {
-                    dismiss()
-                    action()
+                    hideSheetPanel()
+                    closeSession()
                 }
             }
-            container.addView(item)
+            panel.addView(switchBtn)
         }
+    }
 
-        menuItem(if (fullScreenLocked) "Exit Full Screen" else "Full Screen (Hide Bar)") {
-            if (fullScreenLocked) {
-                fullScreenLocked = false
-                showToolbar()
-            } else {
-                hideToolbar(locked = true)
+    private fun showProfileBoxSheet() {
+        showSheetPanel { panel ->
+            panel.addView(sheetTitle(profileLabel.ifBlank { shortProfileName() }))
+            panel.addView(
+                sheetLabelValue(
+                    "Country",
+                    listOf(countryFlag, countryCity, countryName).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "—" },
+                ),
+            )
+            panel.addView(sheetActionRow("Switch Container") {
+                hideSheetPanel()
+                closeSession()
+            })
+            panel.addView(sheetActionRow("Save & Exit Profile") {
+                hideSheetPanel()
+                closeSession()
+            })
+        }
+    }
+
+    private fun showMenuSheet() {
+        showSheetPanel { panel ->
+            val iconRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(4), 0, dp(10))
             }
+            fun cell(symbol: String, label: String, enabled: Boolean, action: () -> Unit): LinearLayout {
+                val c = LinearLayout(this@BrowserActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    isClickable = enabled
+                    setPadding(0, dp(6), 0, dp(6))
+                    setOnClickListener { action() }
+                }
+                c.addView(TextView(this@BrowserActivity).apply {
+                    text = symbol
+                    textSize = 20f
+                    setTextColor(Color.parseColor(if (enabled) "#FBFBFE" else "#5B5B66"))
+                    gravity = Gravity.CENTER
+                })
+                c.addView(TextView(this@BrowserActivity).apply {
+                    text = label
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#CFCFD8"))
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(3), 0, 0)
+                })
+                return c
+            }
+            iconRow.addView(cell("←", "Back", webView.canGoBack()) {
+                if (webView.canGoBack()) {
+                    hideSheetPanel()
+                    webView.goBack()
+                }
+            })
+            iconRow.addView(cell("→", "Forward", webView.canGoForward()) {
+                if (webView.canGoForward()) {
+                    hideSheetPanel()
+                    webView.goForward()
+                }
+            })
+            iconRow.addView(cell("↻", "Reload", true) {
+                hideSheetPanel()
+                webView.reload()
+            })
+            iconRow.addView(cell("⛶", "Full Screen", true) {
+                hideSheetPanel()
+                hideToolbar(locked = true)
+            })
+            panel.addView(iconRow)
+            panel.addView(View(this).apply {
+                setBackgroundColor(Color.parseColor("#38383D"))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    1,
+                ).apply { topMargin = dp(2); bottomMargin = dp(2) }
+            })
+            val deskRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+            }
+            deskRow.addView(TextView(this).apply {
+                text = "Desktop site"
+                setTextColor(Color.parseColor("#FBFBFE"))
+                textSize = 14f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            deskRow.addView(Switch(this).apply {
+                isChecked = desktopMode
+                setOnCheckedChangeListener { _, checked ->
+                    if (!menuSwitchSync && checked != desktopMode) {
+                        hideSheetPanel()
+                        toggleDesktopMode()
+                    }
+                }
+            })
+            panel.addView(deskRow)
+            panel.addView(sheetActionRow("Clear profile cache") {
+                hideSheetPanel()
+                webView.clearCache(true)
+                Toast.makeText(this@BrowserActivity, "Profile cache cleared", Toast.LENGTH_SHORT).show()
+            })
+            panel.addView(sheetActionRow("Save & Exit container", danger = true) {
+                hideSheetPanel()
+                closeSession()
+            })
         }
-        menuItem("Back") {
-            if (webView.canGoBack()) webView.goBack()
-        }
-        menuItem("Forward") {
-            if (webView.canGoForward()) webView.goForward()
-        }
-        menuItem("Reload") {
-            webView.reload()
-        }
-        menuItem(if (desktopMode) "Desktop Site: On" else "Desktop Site") {
-            toggleDesktopMode()
-        }
-        menuItem("Clear Profile Cache") {
-            webView.clearCache(true)
-            Toast.makeText(this, "Profile cache cleared", Toast.LENGTH_SHORT).show()
-        }
-        menuItem("Save Session & Exit") {
-            closeSession()
-        }
-
-        container.measure(
-            View.MeasureSpec.makeMeasureSpec(dp(260), View.MeasureSpec.AT_MOST),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-        )
-        popup = PopupWindow(
-            container,
-            container.measuredWidth.coerceAtLeast(dp(220)),
-            container.measuredHeight,
-            true,
-        ).apply {
-            elevation = dp(8).toFloat()
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            isOutsideTouchable = true
-        }
-        popup.showAsDropDown(anchor, -container.measuredWidth + anchor.width, -anchor.height - container.measuredHeight - dp(8), Gravity.END)
     }
 
     private fun toggleDesktopMode() {
@@ -1166,7 +1381,9 @@ class BrowserActivity : AppCompatActivity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (::toolbar.isInitialized && !toolbarVisible) {
+        if (::sheetPanel.isInitialized && sheetPanel.visibility == View.VISIBLE) {
+            hideSheetPanel()
+        } else if (::toolbar.isInitialized && !toolbarVisible) {
             fullScreenLocked = false
             showToolbar()
         } else if (::webView.isInitialized && webView.canGoBack()) {
@@ -1218,7 +1435,6 @@ class BrowserActivity : AppCompatActivity() {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(radiusDp).toFloat()
             setColor(Color.parseColor(hex))
-            setStroke(1, Color.parseColor("#3A3944"))
         }
     }
 
