@@ -36,6 +36,7 @@ import android.widget.PopupWindow
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.view.ViewCompat
@@ -115,6 +116,10 @@ class BrowserActivity : AppCompatActivity() {
     private var fullScreenLocked: Boolean = false
 
     private val visitedDomains = mutableSetOf<String>()
+
+    /** Hosts the user explicitly proceeded past an SSL error for this session. */
+    private val sslProceedHosts = mutableSetOf<String>()
+    private var sslDialogShowing: Boolean = false
 
     /** Shield pop-up "Exit IP" row, updated asynchronously by the probe. */
     private var exitInfoView: TextView? = null
@@ -203,13 +208,60 @@ class BrowserActivity : AppCompatActivity() {
             handler: SslErrorHandler?,
             error: android.net.http.SslError?,
         ) {
-            // Never silently proceed past certificate errors.
-            handler?.cancel()
-            if (error?.url != null) {
-                visitedDomains.add(hostOf(error.url) ?: "")
+            // Never silently proceed past certificate errors: sites keep
+            // being blocked by default, but the user now sees the actual
+            // problem and may explicitly proceed for that host (remembered
+            // for this session). Free proxies commonly MITM TLS or present
+            // wrong-host/expired certs, which triggers this on most sites.
+            val url = error?.url
+            val host = hostOf(url)?.lowercase() ?: ""
+            if (url != null && host.isNotEmpty()) {
+                visitedDomains.add(host)
             }
-            Toast.makeText(this@BrowserActivity, "Blocked insecure (SSL) page", Toast.LENGTH_SHORT).show()
-            progressBar.visibility = View.GONE
+            if (host.isNotEmpty() && sslProceedHosts.contains(host)) {
+                handler?.proceed()
+                return
+            }
+            if (sslDialogShowing) {
+                handler?.cancel()
+                return
+            }
+            sslDialogShowing = true
+            var responded = false
+            fun answer(proceed: Boolean) {
+                if (responded) return
+                responded = true
+                sslDialogShowing = false
+                if (proceed) {
+                    if (host.isNotEmpty()) sslProceedHosts.add(host)
+                    handler?.proceed()
+                } else {
+                    handler?.cancel()
+                    progressBar.visibility = View.GONE
+                    Toast.makeText(this@BrowserActivity, "Blocked insecure (SSL) page", Toast.LENGTH_SHORT).show()
+                }
+            }
+            runOnUiThread {
+                val problem = when (error?.primaryError) {
+                    android.net.http.SslError.SSL_NOTYETVALID -> "Certificate is not yet valid (check the device date/time)."
+                    android.net.http.SslError.SSL_EXPIRED -> "Certificate has expired."
+                    android.net.http.SslError.SSL_IDMISMATCH -> "Certificate was issued for a different hostname (common with intercepting free proxies)."
+                    android.net.http.SslError.SSL_UNTRUSTED -> "Certificate authority is not trusted (self-signed or intercepted)."
+                    android.net.http.SslError.SSL_DATE_INVALID -> "Device date/time is invalid."
+                    else -> "Invalid certificate."
+                }
+                AlertDialog.Builder(this@BrowserActivity)
+                    .setTitle("Blocked insecure (SSL) page")
+                    .setMessage(
+                        "Host: ${host.ifBlank { url ?: "unknown" }}\n\n$problem\n\n" +
+                            "This often happens when a free proxy intercepts connections. " +
+                            "Proceeding lets that proxy see the traffic — only proceed for trusted sites.",
+                    )
+                    .setPositiveButton("Proceed anyway") { _, _ -> answer(true) }
+                    .setNegativeButton("Cancel") { _, _ -> answer(false) }
+                    .setOnCancelListener { answer(false) }
+                    .show()
+            }
         }
 
         override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
