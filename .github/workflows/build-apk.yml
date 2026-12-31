@@ -130,12 +130,19 @@ jobs:
 
       - name: Stage APK
         run: |
+          set -e
           mkdir -p dist-apk
+          echo "Build outputs:"; find android/app/build/outputs/apk -name '*.apk' -exec ls -la {} \;
           if [ -n "$RELEASE_KEYSTORE_FILE" ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk dist-apk/antidetect-browser.apk
+            APK=android/app/build/outputs/apk/release/app-release.apk
+            if [ ! -f "$APK" ] && [ -f "android/app/build/outputs/apk/release/app-release-unsigned.apk" ]; then
+              echo "::error::Release build produced an UNSIGNED apk - the signing config in android/app/build.gradle was not applied."
+              exit 1
+            fi
           else
-            cp android/app/build/outputs/apk/debug/app-debug.apk dist-apk/antidetect-browser.apk
+            APK=android/app/build/outputs/apk/debug/app-debug.apk
           fi
+          cp "$APK" dist-apk/antidetect-browser.apk
           ls -la dist-apk
 
       - name: Upload APK artifact

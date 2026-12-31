@@ -26,8 +26,25 @@ android {
     kotlinOptions {
         jvmTarget = '17'
     }
+    // Persistent release key: CI decodes it from GitHub secrets into
+    // $RELEASE_KEYSTORE_FILE. Same key on every build from now on, so
+    // release APKs install as updates over each other.
+    signingConfigs {
+        release {
+            def ksFile = System.getenv('RELEASE_KEYSTORE_FILE')
+            if (ksFile) {
+                storeFile file(ksFile)
+                storePassword System.getenv('RELEASE_STORE_PASSWORD')
+                keyAlias System.getenv('RELEASE_KEY_ALIAS')
+                keyPassword System.getenv('RELEASE_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (System.getenv('RELEASE_KEYSTORE_FILE')) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
