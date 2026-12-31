@@ -352,9 +352,9 @@ class BrowserActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#23222B"))
         }
 
-        backButton = toolbarButton("‹ Back").apply { setOnClickListener { if (canGoBackSafe()) goBack() } }
-        forwardButton = toolbarButton("Fwd ›").apply { setOnClickListener { if (canGoForwardSafe()) goForward() } }
-        val reloadButton = toolbarButton("↻ Reload").apply { setOnClickListener { reload() } }
+        backButton = toolbarButton("‹ Back").apply { setOnClickListener { if (canGoBackSafe()) webView.goBack() } }
+        forwardButton = toolbarButton("Fwd ›").apply { setOnClickListener { if (canGoForwardSafe()) webView.goForward() } }
+        val reloadButton = toolbarButton("↻ Reload").apply { setOnClickListener { webView.reload() } }
         desktopButton = toolbarButton("Desktop: Off").apply {
             setOnClickListener { toggleDesktopMode() }
         }
