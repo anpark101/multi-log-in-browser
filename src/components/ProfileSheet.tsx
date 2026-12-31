@@ -86,6 +86,14 @@ export default function ProfileSheet({ initial, savedProxies, onSave, onClose, i
         locationMode: mode,
         proxy: { ...EMPTY_PROXY, savedProxyId: draft.proxy.savedProxyId },
       });
+    } else if (draft.proxy.protocol === 'none') {
+      // Arming Country+Proxy must also arm a proxy protocol — otherwise
+      // the profile would silently stay on a direct connection and
+      // websites would keep reporting the real exit country.
+      update({
+        locationMode: mode,
+        proxy: { protocol: 'socks5', host: '', port: 1080, username: '', password: '' },
+      });
     } else {
       update({ locationMode: mode });
     }
