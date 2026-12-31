@@ -11,7 +11,7 @@
   body {
     /* Firefox Fenix dark canvas — flat and matte */
     @apply bg-ink text-[#FBFBFE] antialiased;
-    font-family: Inter, Roboto, system-ui, -apple-system, 'Segoe UI', sans-serif;
+    font-family: 'Fira Sans', Roboto, system-ui, -apple-system, 'Segoe UI', sans-serif;
     padding-bottom: env(safe-area-inset-bottom);
     overscroll-behavior-y: none;
   }
