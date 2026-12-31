@@ -13,3 +13,7 @@ dist/
 local.properties
 *.keystore
 *.jks
+
+# Release signing material - NEVER commit
+release-signing/
+*.keystore
