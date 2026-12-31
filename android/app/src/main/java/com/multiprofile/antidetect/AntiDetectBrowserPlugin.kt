@@ -306,6 +306,8 @@ class AntiDetectBrowserPlugin : Plugin() {
             .put("webglRenderer", call.getString("webglRenderer") ?: "")
             .put("osLabel", call.getString("osLabel") ?: "")
             .put("profileName", call.getString("profileName") ?: "")
+            .put("profileIndex", call.getInt("profileIndex") ?: -1)
+            .put("profileCount", call.getInt("profileCount") ?: 1)
 
         try {
             ProfileLaunchStore.writePendingLaunch(context, launch)

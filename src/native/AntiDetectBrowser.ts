@@ -24,6 +24,8 @@ export interface LaunchProfileOptions {
   webglRenderer?: string;
   osLabel?: string;
   profileName?: string;
+  profileIndex?: number;
+  profileCount?: number;
 }
 
 export interface ExtractSessionResult {
@@ -93,7 +95,10 @@ function parseDocumentCookies(): CookieRecord[] {
  * isolated storage, per-profile proxy and the spoof script. In a plain
  * browser (dev preview) it falls back to a new tab.
  */
-export async function launchProfile(profile: Profile): Promise<void> {
+export async function launchProfile(
+  profile: Profile,
+  meta?: { index: number; count: number },
+): Promise<void> {
   const url = normalizeUrl(profile.startUrl);
   if (isNative()) {
     const useProxy = profile.locationMode !== 'spoof-only' && profile.proxy.protocol !== 'none';
@@ -118,6 +123,8 @@ export async function launchProfile(profile: Profile): Promise<void> {
       webglRenderer: profile.fingerprint.webglRenderer,
       osLabel: profile.os,
       profileName: profile.name,
+      profileIndex: meta?.index ?? -1,
+      profileCount: meta?.count ?? 1,
     });
     return;
   }
