@@ -21,7 +21,7 @@ export default {
         fxtextfaint: '#8F8F9D',
       },
       fontFamily: {
-        sans: ['Inter', 'Roboto', 'system-ui', '-apple-system', '"Segoe UI"', 'sans-serif'],
+        sans: ['"Fira Sans"', 'Roboto', 'system-ui', '-apple-system', '"Segoe UI"', 'sans-serif'],
       },
     },
   },

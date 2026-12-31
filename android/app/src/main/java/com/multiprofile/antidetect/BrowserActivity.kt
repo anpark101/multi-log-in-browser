@@ -478,9 +478,10 @@ class BrowserActivity : AppCompatActivity() {
             progressDrawable = layer
         }
 
-        // Bottom-edge gesture zone (24dp): swipe-up or tap restores the
-        // toolbar while it is hidden / full-screen locked. Sits below the
-        // toolbar in z-order so toolbar buttons stay clickable when shown.
+        // Top-edge gesture zone (24dp, below the status bar): swipe-down
+        // or tap restores the toolbar while it is hidden / full-screen
+        // locked. Sits below the toolbar in z-order so toolbar buttons
+        // stay clickable when shown.
         edgeZone = View(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             isClickable = true
@@ -491,7 +492,7 @@ class BrowserActivity : AppCompatActivity() {
         val edgeLp = CoordinatorLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             dp(24),
-        ).apply { gravity = Gravity.BOTTOM }
+        ).apply { gravity = Gravity.TOP }
         root.addView(edgeZone, edgeLp)
 
         // Translucent mini pill handle (32dp x 4dp), shown while the
@@ -511,32 +512,20 @@ class BrowserActivity : AppCompatActivity() {
             }
         }
         val pillLp = CoordinatorLayout.LayoutParams(dp(32), dp(4)).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(8)
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            topMargin = dp(8)
         }
         root.addView(miniPill, pillLp)
 
-        // Fenix bottom toolbar: hairline, progress, then the row.
+        // Fenix top toolbar: row, progress strip, bottom hairline.
         toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#2B2A33"))
             layoutParams = CoordinatorLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { gravity = Gravity.BOTTOM }
+            ).apply { gravity = Gravity.TOP }
         }
-        val divider = View(this).apply {
-            setBackgroundColor(Color.parseColor("#38383D"))
-        }
-        toolbar.addView(
-            divider,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1),
-        )
-        toolbar.addView(
-            progressBar,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)),
-        )
-
         val barRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -646,6 +635,17 @@ class BrowserActivity : AppCompatActivity() {
         )
 
         toolbar.addView(barRow)
+        toolbar.addView(
+            progressBar,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)),
+        )
+        val divider = View(this).apply {
+            setBackgroundColor(Color.parseColor("#38383D"))
+        }
+        toolbar.addView(
+            divider,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1),
+        )
         root.addView(toolbar)
 
         // Bottom-sheet host (shield info, profile box, overflow menu).
@@ -677,24 +677,28 @@ class BrowserActivity : AppCompatActivity() {
         // Keep the toolbar clear of the gesture/navigation inset while
         // still drawing edge-to-edge behind the system bars.
         var baseBottomPad: Int = -1
+        var baseTopPad: Int = -1
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            // Edge-to-edge (decorFitsSystemWindows=false) disables the old
-            // adjustResize behaviour: the keyboard no longer resizes the
-            // window, so the toolbar must pad itself above the IME inset
-            // or the keyboard covers the URL bar while typing.
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val bottomInset = maxOf(bars.bottom, ime.bottom)
             val row = toolbarRow
             if (row != null) {
                 if (baseBottomPad < 0) baseBottomPad = row.paddingBottom
+                if (baseTopPad < 0) baseTopPad = row.paddingTop
+                // Top toolbar: pad below the status bar so it never sits
+                // underneath it. The keyboard opens at the bottom of the
+                // screen and can no longer cover the URL bar.
                 row.setPadding(
                     row.paddingLeft,
-                    row.paddingTop,
+                    baseTopPad + bars.top,
                     row.paddingRight,
-                    baseBottomPad + bottomInset,
+                    baseBottomPad,
                 )
             }
+            // Keep the restore pill + top edge zone just below the status bar.
+            pillLp.topMargin = bars.top + dp(6)
+            miniPill.layoutParams = pillLp
+            edgeLp.topMargin = bars.top
+            edgeZone.layoutParams = edgeLp
             insets
         }
 
@@ -718,7 +722,7 @@ class BrowserActivity : AppCompatActivity() {
             }
             MotionEvent.ACTION_MOVE -> {
                 val dy = event.rawY - edgeDownY
-                if (dy < -dp(10).toFloat() && !edgeGestureFired) {
+                if (dy > dp(10).toFloat() && !edgeGestureFired) {
                     edgeGestureFired = true
                     fullScreenLocked = false
                     showToolbar()
@@ -756,9 +760,11 @@ class BrowserActivity : AppCompatActivity() {
     private fun adjustWebViewHeight() {
         if (!::rootLayout.isInitialized || !::webView.isInitialized || !::toolbar.isInitialized) return
         val fullH = rootLayout.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
-        val h = if (toolbarVisible) (fullH - toolbar.height).coerceAtLeast(0) else fullH
-        if (h > 0 && webViewLp.height != h) {
+        val topMargin = if (toolbarVisible) toolbar.height else 0
+        val h = (fullH - topMargin).coerceAtLeast(0)
+        if (h > 0 && (webViewLp.height != h || webViewLp.topMargin != topMargin)) {
             webViewLp.height = h
+            webViewLp.topMargin = topMargin
             webView.layoutParams = webViewLp
         }
     }
@@ -767,18 +773,20 @@ class BrowserActivity : AppCompatActivity() {
         val fullH = rootLayout.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
         val tbH = toolbar.height.coerceAtLeast(dp(56))
         val fromTy = toolbar.translationY
-        val toTy = if (visible) 0f else tbH.toFloat()
-        val fromH = webViewLp.height.takeIf { it > 0 } ?: fullH
-        val toH = if (visible) (fullH - tbH).coerceAtLeast(0) else fullH
+        val toTy = if (visible) 0f else -tbH.toFloat()
+        val fromMargin = webViewLp.topMargin
+        val toMargin = if (visible) tbH else 0
         toolbarAnimator?.cancel()
         toolbar.visibility = View.VISIBLE
         val anim = ValueAnimator.ofFloat(0f, 1f).setDuration(220)
         anim.addUpdateListener { a ->
             val f = a.animatedValue as Float
             toolbar.translationY = fromTy + (toTy - fromTy) * f
-            val h = (fromH + (toH - fromH) * f).toInt()
-            if (h > 0 && webViewLp.height != h) {
+            val margin = (fromMargin + (toMargin - fromMargin) * f).toInt()
+            val h = (fullH - margin).coerceAtLeast(0)
+            if (h > 0 && (webViewLp.height != h || webViewLp.topMargin != margin)) {
                 webViewLp.height = h
+                webViewLp.topMargin = margin
                 webView.layoutParams = webViewLp
             }
         }
