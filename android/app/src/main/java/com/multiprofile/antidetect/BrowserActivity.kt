@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -15,11 +16,12 @@ import android.text.InputType
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
-import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
@@ -30,38 +32,52 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.PopupMenu
+import android.widget.PopupWindow
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.coordinatorlayout.widget.CoordinatorLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.util.Locale
 import java.util.concurrent.Executor
 
 /**
- * Full-screen isolated browser for a single profile.
+ * True full-screen isolated browser for a single profile.
  *
  * Declared with `android:process=":profilebrowser"` so it starts in a fresh
  * process where [ProfileLaunchStore.applyDataDirectorySuffix] can run before
  * any WebView exists. Closing the profile exports its cookies to the shared
  * session file and terminates the process, so the next launch starts clean
  * and can select a different profile's data directory.
+ *
+ * UI (Firefox Fenix style):
+ * - Edge-to-edge immersive window ([WindowCompat.setDecorFitsSystemWindows]
+ *   false, system bars hidden); the WebView fills 100% of the viewport.
+ * - Bottom toolbar (shield / URL pill / container+country pill / ⋮) hides on
+ *   scroll-down and restores on scroll-up. The ⋮ menu's
+ *   "Full Screen (Hide Bar)" locks it hidden; a swipe-up from the bottom
+ *   24dp edge or tapping the translucent mini pill handle restores it.
+ * - Thin top progress bar, shield pop-up with the spoofed identity, and a
+ *   custom ⋮ menu.
  */
 class BrowserActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var urlEdit: EditText
     private lateinit var progressBar: ProgressBar
-    private lateinit var titleLabel: TextView
-    private lateinit var backButton: Button
-    private lateinit var forwardButton: Button
-    private lateinit var desktopButton: Button
+    private lateinit var toolbar: LinearLayout
+    private lateinit var miniPill: View
+    private lateinit var edgeZone: View
 
     private var profileId: String = "default"
-    private var profileName: String = ""
     private var startUrl: String = "https://www.google.com"
     private var customUserAgent: String = ""
     private var spoofScript: String = ""
@@ -69,11 +85,28 @@ class BrowserActivity : AppCompatActivity() {
     private var documentStartInstalled: Boolean = false
     private var initialLoadDone: Boolean = false
 
+    // Country identity (GoLogin-style location spoofing).
+    private var acceptLanguage: String = ""
+    private var countryFlag: String = ""
+    private var countryName: String = ""
+    private var countryCity: String = ""
+    private var timezoneName: String = ""
+    private var timezoneOffsetMinutes: Int = 0
+    private var latitude: Double = 0.0
+    private var longitude: Double = 0.0
+    private var webglRenderer: String = ""
+    private var osName: String = ""
+    private var profileLabel: String = ""
+
     private var proxyHost: String = ""
     private var proxyPort: Int = 0
     private var proxyProtocol: String = "none"
     private var proxyUser: String = ""
     private var proxyPass: String = ""
+
+    /** Toolbar visibility + "Full Screen (Hide Bar)" lock state. */
+    private var toolbarVisible: Boolean = true
+    private var fullScreenLocked: Boolean = false
 
     private val visitedDomains = mutableSetOf<String>()
 
@@ -87,8 +120,7 @@ class BrowserActivity : AppCompatActivity() {
                     ProfileLaunchStore.recordDomain(this@BrowserActivity, profileId, current)
                 }
                 if (!urlEdit.hasFocus()) {
-                    urlEdit.setText(current)
-                    urlEdit.setSelection(urlEdit.text?.length ?: 0)
+                    showUrlInBar(current)
                 }
             }
             progressBar.visibility = View.VISIBLE
@@ -105,10 +137,9 @@ class BrowserActivity : AppCompatActivity() {
             progressBar.visibility = View.GONE
             url?.let { current ->
                 if (!urlEdit.hasFocus()) {
-                    urlEdit.setText(current)
+                    showUrlInBar(current)
                 }
             }
-            updateNavButtons()
         }
 
         override fun onReceivedError(
@@ -197,13 +228,18 @@ class BrowserActivity : AppCompatActivity() {
         proxyProtocol = (launch?.optString("proxyProtocol") ?: "none").lowercase()
         proxyUser = launch?.optString("proxyUser") ?: ""
         proxyPass = launch?.optString("proxyPass") ?: ""
-        profileName = profileId
+        acceptLanguage = launch?.optString("acceptLanguage") ?: ""
+        countryFlag = launch?.optString("countryFlag") ?: ""
+        countryName = launch?.optString("countryName") ?: ""
+        countryCity = launch?.optString("countryCity") ?: ""
+        timezoneName = launch?.optString("timezone") ?: ""
+        timezoneOffsetMinutes = launch?.optDouble("timezoneOffset", 0.0)?.toInt() ?: 0
+        latitude = launch?.optDouble("latitude", 0.0) ?: 0.0
+        longitude = launch?.optDouble("longitude", 0.0) ?: 0.0
+        webglRenderer = launch?.optString("webglRenderer") ?: ""
+        osName = launch?.optString("osLabel") ?: ""
+        profileLabel = launch?.optString("profileName") ?: ""
 
-        // If this process is being reused (e.g. it was backgrounded instead
-        // of closed) with a different profile's directory already selected,
-        // the suffix can no longer be changed. Relaunch this activity in a
-        // fresh process — the pending-launch file still holds the new
-        // profile — rather than leaking one profile's storage into another.
         if (relaunchInFreshProcessIfNeeded()) {
             return
         }
@@ -217,7 +253,12 @@ class BrowserActivity : AppCompatActivity() {
         }
         hostOf(startUrl)?.let { visitedDomains.add(it) }
 
-        // --- Stage 2: build the toolbar + WebView UI. ---
+        // Align the process default locale with the profile country's
+        // primary language so Accept-Language construction follows it.
+        applyCountryLocale()
+
+        // --- Stage 2: immersive full-screen window + UI. ---
+        setupImmersiveWindow()
         buildUi()
 
         // --- Stage 3: WebView settings, spoof script, proxy, cookies. ---
@@ -259,9 +300,39 @@ class BrowserActivity : AppCompatActivity() {
         return true
     }
 
+    private fun applyCountryLocale() {
+        val primary = acceptLanguage.split(',').firstOrNull()?.split(';')?.firstOrNull()?.trim().orEmpty()
+        if (primary.isNotBlank()) {
+            try {
+                Locale.setDefault(Locale.forLanguageTag(primary))
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not apply country locale $primary", e)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Immersive full-screen behaviour
+    // ------------------------------------------------------------------
+
+    private fun setupImmersiveWindow() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        hideSystemBars()
+    }
+
+    private fun hideSystemBars() {
+        try {
+            val controller = WindowInsetsControllerCompat(window, window.decorView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not hide system bars", e)
+        }
+    }
+
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val root = CoordinatorLayout(this).apply {
             setBackgroundColor(Color.parseColor("#1C1B22"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -269,24 +340,147 @@ class BrowserActivity : AppCompatActivity() {
             )
         }
 
-        // Top toolbar: URL bar.
-        val topBar = LinearLayout(this).apply {
+        // WebView fills 100% of the viewport (edge-to-edge).
+        webView = WebView(this).apply {
+            layoutParams = CoordinatorLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            // Scroll-driven toolbar hide/show (nested scrolling handled by
+            // the parent CoordinatorLayout too, this listener is the
+            // reliable WebView scroll signal).
+            setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+                val dy = scrollY - oldScrollY
+                if (dy > dp(10)) {
+                    hideToolbar(locked = false)
+                } else if (dy < -dp(10) && !fullScreenLocked) {
+                    showToolbar()
+                }
+            }
+        }
+        root.addView(webView)
+
+        // Thin top progress bar (#9059FF).
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = View.GONE
+            progressDrawable = ColorDrawable(Color.parseColor("#9059FF"))
+        }
+        val progressLp = CoordinatorLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(3),
+        ).apply { gravity = Gravity.TOP }
+        root.addView(progressBar, progressLp)
+
+        // Bottom-edge gesture zone (24dp): swipe-up or tap restores the
+        // toolbar while it is hidden / full-screen locked. Sits below the
+        // toolbar in z-order so toolbar buttons stay clickable when shown.
+        edgeZone = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            isClickable = true
+            setOnTouchListener { _, event ->
+                handleEdgeTouch(event)
+            }
+        }
+        val edgeLp = CoordinatorLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(24),
+        ).apply { gravity = Gravity.BOTTOM }
+        root.addView(edgeZone, edgeLp)
+
+        // Translucent mini pill handle (36dp × 5dp), shown while the
+        // toolbar is hidden: colors #9059FF / #42414D at 45% opacity.
+        miniPill = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(3).toFloat()
+                setColor(Color.parseColor("#9059FF"))
+                alpha = (0.45f * 255).toInt()
+            }
+            visibility = View.GONE
+            contentDescription = "Show toolbar"
+            setOnClickListener {
+                fullScreenLocked = false
+                showToolbar()
+            }
+        }
+        val pillLp = CoordinatorLayout.LayoutParams(dp(36), dp(5)).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(8)
+        }
+        root.addView(miniPill, pillLp)
+
+        // Bottom toolbar: 1px top border #3A3944 on #2B2A33.
+        toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#2B2A33"))
+            layoutParams = CoordinatorLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { gravity = Gravity.BOTTOM }
+        }
+        val divider = View(this).apply {
+            setBackgroundColor(Color.parseColor("#3A3944"))
+        }
+        toolbar.addView(
+            divider,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1),
+        )
+
+        val barRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(10), dp(8), dp(6))
-            setBackgroundColor(Color.parseColor("#23222B"))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
         }
+
+        // Fingerprint shield icon (#A470FF) → identity pop-up.
+        val shieldButton = Button(this).apply {
+            text = "🛡️"
+            textSize = 16f
+            contentDescription = "Fingerprint shield details"
+            setTextColor(Color.parseColor("#A470FF"))
+            background = roundedBg("#2B2A33", 999)
+            minimumWidth = 0
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setOnClickListener { showShieldPopup(it) }
+        }
+        barRow.addView(
+            shieldButton,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+
+        // URL pill (#42414D rounded-full): lock + editable domain/URL.
+        val urlPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg("#42414D", 999)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        val lockLabel = TextView(this).apply {
+            text = "🔒"
+            textSize = 11f
+        }
+        urlPill.addView(lockLabel)
         urlEdit = EditText(this).apply {
             hint = "Enter URL"
-            setHintTextColor(Color.parseColor("#8F8F9A"))
-            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#8F8F9D"))
+            setTextColor(Color.parseColor("#FBFBFE"))
             textSize = 13f
+            background = null
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             setSingleLine(true)
-            background = roundedBg("#2B2B2E", 24)
-            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setPadding(dp(6), 0, 0, 0)
             setText(startUrl)
+            setOnFocusChangeListener { _, focused ->
+                if (focused) {
+                    setText(webView.url ?: text.toString())
+                    selectAll()
+                } else {
+                    showUrlInBar(text.toString())
+                }
+            }
             setOnEditorActionListener { _, actionId, event ->
                 val goPressed = actionId == EditorInfo.IME_ACTION_GO ||
                     (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
@@ -299,100 +493,136 @@ class BrowserActivity : AppCompatActivity() {
                 }
             }
         }
-        topBar.addView(
+        urlPill.addView(
             urlEdit,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
-        val goButton = toolbarButton("Go").apply {
-            setOnClickListener { loadFromUrlBar() }
-        }
-        topBar.addView(goButton)
+        val urlLp = LinearLayout.LayoutParams(
+            0,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            1f,
+        ).apply { marginStart = dp(6); marginEnd = dp(6) }
+        barRow.addView(urlPill, urlLp)
 
-        // Firefox-style tab-count button (this profile is the single tab)
-        // and overflow (⋮) menu.
-        val tabsButton = toolbarButton("1").apply {
-            contentDescription = "Tabs"
-            setOnClickListener {
-                Toast.makeText(this@BrowserActivity, "1 tab open", Toast.LENGTH_SHORT).show()
-            }
+        // Container + country pill, e.g. "🇩🇪 Work".
+        val containerPill = TextView(this).apply {
+            val label = listOf(countryFlag, shortProfileName())
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .ifBlank { profileId }
+            text = label
+            setTextColor(Color.parseColor("#FBFBFE"))
+            textSize = 12f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            background = roundedBg("#9059FF", 999)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            contentDescription = "Container $label"
         }
-        topBar.addView(tabsButton)
-        val menuButton = toolbarButton("⋮").apply {
+        barRow.addView(containerPill)
+
+        // ⋮ overflow menu.
+        val menuButton = Button(this).apply {
+            text = "⋮"
+            textSize = 18f
+            setTextColor(Color.parseColor("#FBFBFE"))
+            background = roundedBg("#2B2A33", 999)
+            minimumWidth = 0
             contentDescription = "Menu"
+            setPadding(dp(10), dp(6), dp(10), dp(6))
             setOnClickListener { showBrowserMenu(it) }
         }
-        topBar.addView(menuButton)
-        root.addView(topBar)
+        barRow.addView(menuButton)
 
-        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-            visibility = View.GONE
-            progressDrawable = android.graphics.drawable.ColorDrawable(Color.parseColor("#FF7139"))
-        }
-        root.addView(
-            progressBar,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)),
-        )
+        toolbar.addView(barRow)
+        root.addView(toolbar)
 
-        webView = WebView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f,
-            )
+        // Keep the toolbar clear of the gesture/navigation inset while
+        // still drawing edge-to-edge behind the system bars.
+        var baseBottomPad: Int = -1
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val row = toolbar.getChildAt(1)
+            if (row != null) {
+                if (baseBottomPad < 0) baseBottomPad = row.paddingBottom
+                row.setPadding(
+                    row.paddingLeft,
+                    row.paddingTop,
+                    row.paddingRight,
+                    baseBottomPad + bars.bottom,
+                )
+            }
+            insets
         }
-        root.addView(webView)
-
-        // Bottom toolbar: navigation, desktop mode, close profile.
-        val bottomBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), dp(6), dp(6), dp(10))
-            setBackgroundColor(Color.parseColor("#23222B"))
-        }
-
-        backButton = toolbarButton("‹ Back").apply { setOnClickListener { if (canGoBackSafe()) webView.goBack() } }
-        forwardButton = toolbarButton("Fwd ›").apply { setOnClickListener { if (canGoForwardSafe()) webView.goForward() } }
-        val reloadButton = toolbarButton("↻ Reload").apply { setOnClickListener { webView.reload() } }
-        desktopButton = toolbarButton("Desktop: Off").apply {
-            setOnClickListener { toggleDesktopMode() }
-        }
-        val closeButton = toolbarButton("✕ Close").apply {
-            setTextColor(Color.parseColor("#FF9E7A"))
-            setOnClickListener { closeSession() }
-        }
-
-        titleLabel = TextView(this).apply {
-            text = "Profile: $profileName"
-            setTextColor(Color.parseColor("#B8B8BE"))
-            textSize = 11f
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
-        }
-
-        val bottomColumn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        bottomColumn.addView(titleLabel)
-        val controlsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        controlsRow.addView(backButton)
-        controlsRow.addView(forwardButton)
-        controlsRow.addView(reloadButton)
-        controlsRow.addView(desktopButton)
-        controlsRow.addView(closeButton)
-        bottomColumn.addView(controlsRow)
-        bottomBar.addView(
-            bottomColumn,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-        root.addView(bottomBar)
 
         setContentView(root)
+    }
+
+    private var edgeDownY: Float = 0f
+    private var edgeGestureFired: Boolean = false
+
+    private fun handleEdgeTouch(event: MotionEvent): Boolean {
+        if (toolbarVisible && !fullScreenLocked) return false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                edgeDownY = event.rawY
+                edgeGestureFired = false
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dy = event.rawY - edgeDownY
+                if (dy < -dp(10).toFloat() && !edgeGestureFired) {
+                    edgeGestureFired = true
+                    fullScreenLocked = false
+                    showToolbar()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!edgeGestureFired && event.actionMasked == MotionEvent.ACTION_UP) {
+                    // Simple tap on the edge/pill restores the toolbar.
+                    fullScreenLocked = false
+                    showToolbar()
+                }
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun hideToolbar(locked: Boolean) {
+        if (locked) fullScreenLocked = true
+        if (!toolbarVisible) return
+        toolbarVisible = false
+        val target = toolbar.height.toFloat().coerceAtLeast(dp(48).toFloat())
+        toolbar.animate().translationY(target).setDuration(220)
+            .withEndAction { if (!toolbarVisible) toolbar.visibility = View.INVISIBLE }
+            .start()
+        miniPill.visibility = View.VISIBLE
+    }
+
+    private fun showToolbar() {
+        if (toolbarVisible && toolbar.translationY == 0f) return
+        toolbarVisible = true
+        toolbar.visibility = View.VISIBLE
+        toolbar.animate().translationY(0f).setDuration(200).start()
+        miniPill.visibility = View.GONE
+    }
+
+    private fun shortProfileName(): String {
+        if (profileLabel.isNotBlank()) return profileLabel.take(24)
+        val cleaned = profileId.replace(Regex("^(profile_|draft_)"), "").take(24)
+        return cleaned.ifBlank { "Profile" }
+    }
+
+    private fun showUrlInBar(url: String) {
+        if (!::urlEdit.isInitialized) return
+        val host = hostOf(url)
+        val display = if (!host.isNullOrBlank() && !urlEdit.hasFocus()) host else url
+        if (urlEdit.text?.toString() != display) {
+            urlEdit.setText(display)
+        }
+        urlEdit.setSelection(urlEdit.text?.length ?: 0)
     }
 
     private fun configureWebView() {
@@ -408,6 +638,10 @@ class BrowserActivity : AppCompatActivity() {
         settings.useWideViewPort = false
         settings.loadWithOverviewMode = false
         settings.textZoom = 100
+        // Geolocation follows the spoofed profile country (the document-
+        // start script answers getCurrentPosition with the profile
+        // coordinates; permission prompts are granted for this profile).
+        settings.setGeolocationEnabled(true)
         if (customUserAgent.isNotBlank()) {
             settings.userAgentString = customUserAgent
         }
@@ -424,10 +658,13 @@ class BrowserActivity : AppCompatActivity() {
                 progressBar.visibility = if (newProgress >= 100) View.GONE else View.VISIBLE
             }
 
-            override fun onReceivedTitle(view: WebView?, title: String?) {
-                if (!title.isNullOrBlank()) {
-                    titleLabel.text = "$profileName · $title"
-                }
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: GeolocationPermissions.Callback?,
+            ) {
+                // Profile containers are pre-authorized for their spoofed
+                // location; retain=false so it is re-granted per origin.
+                callback?.invoke(origin, true, false)
             }
         }
         webView.setDownloadListener { url, _, _, _, _ ->
@@ -439,7 +676,8 @@ class BrowserActivity : AppCompatActivity() {
         }
 
         // Inject the fingerprint spoof at document start so page scripts
-        // only ever see the spoofed navigator/screen/canvas/WebGL values.
+        // only ever see the spoofed navigator/screen/canvas/WebGL values,
+        // timezone and geolocation.
         if (spoofScript.isNotBlank()) {
             try {
                 if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -480,7 +718,6 @@ class BrowserActivity : AppCompatActivity() {
                 loadInitial()
                 return
             }
-            // androidx.webkit accepts http/https/socks proxy URL schemes.
             val scheme = when (proxyProtocol) {
                 "https" -> "https"
                 "socks5", "socks4", "socks" -> "socks"
@@ -496,9 +733,6 @@ class BrowserActivity : AppCompatActivity() {
                 executor,
                 Runnable { runOnUiThread { loadInitial() } },
             )
-            // Network connections are not guaranteed to use the override
-            // instantly; the listener above triggers the load. This guards
-            // against a listener that never fires.
             Handler(Looper.getMainLooper()).postDelayed({ loadInitial() }, 4000)
         } catch (e: Exception) {
             Log.w(TAG, "Failed to apply proxy override, loading directly", e)
@@ -511,31 +745,170 @@ class BrowserActivity : AppCompatActivity() {
         initialLoadDone = true
         progressBar.visibility = View.VISIBLE
         progressBar.progress = 5
-        webView.loadUrl(startUrl)
+        val headers = mutableMapOf<String, String>()
+        if (acceptLanguage.isNotBlank()) {
+            headers["Accept-Language"] = acceptLanguage
+        }
+        webView.loadUrl(startUrl, headers)
     }
 
     private fun loadFromUrlBar() {
-        val target = normalizeUrl(urlEdit.text?.toString() ?: "")
-        webView.loadUrl(target)
+        webView.loadUrl(normalizeUrl(urlEdit.text?.toString() ?: ""))
     }
 
-    /** Firefox-style overflow menu anchored to the toolbar ⋮ button. */
-    private fun showBrowserMenu(anchor: View) {
-        val popup = PopupMenu(this, anchor)
-        popup.menu.add(0, MENU_DESKTOP, 0, if (desktopMode) "Desktop site: On" else "Desktop site")
-        popup.menu.add(0, MENU_RELOAD, 1, "Reload")
-        popup.menu.add(0, MENU_CLOSE, 2, "Close profile")
-        popup.setOnMenuItemClickListener(object : PopupMenu.OnMenuItemClickListener {
-            override fun onMenuItemClick(item: MenuItem?): Boolean {
-                when (item?.itemId) {
-                    MENU_DESKTOP -> toggleDesktopMode()
-                    MENU_RELOAD -> webView.reload()
-                    MENU_CLOSE -> closeSession()
-                }
-                return true
+    // ------------------------------------------------------------------
+    // Shield pop-up + ⋮ menu
+    // ------------------------------------------------------------------
+
+    private fun formattedOffset(): String {
+        val sign = if (timezoneOffsetMinutes < 0) "-" else "+"
+        val abs = kotlin.math.abs(timezoneOffsetMinutes)
+        return "UTC$sign${(abs / 60).toString().padStart(2, '0')}:${(abs % 60).toString().padStart(2, '0')}"
+    }
+
+    private fun osDisplayName(): String {
+        val raw = osName.lowercase()
+        return when {
+            raw.contains("windows") -> "Windows"
+            raw.contains("mac") -> "macOS"
+            raw.contains("android") -> "Android"
+            customUserAgent.contains("Windows NT") -> "Windows"
+            customUserAgent.contains("Macintosh") -> "macOS"
+            customUserAgent.contains("Android") -> "Android"
+            else -> osName.ifBlank { "Android" }
+        }
+    }
+
+    private fun showShieldPopup(anchor: View) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg("#2B2A33", 12)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        val title = TextView(this).apply {
+            text = "🛡️ Fingerprint Shield"
+            setTextColor(Color.parseColor("#A470FF"))
+            textSize = 14f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        container.addView(title)
+
+        val proxyLine = if (proxyHost.isNotBlank() && proxyProtocol != "none") {
+            "$proxyHost:$proxyPort (${proxyProtocol.uppercase()})"
+        } else {
+            "Direct / System VPN"
+        }
+        val rows = listOf(
+            "Location" to listOf(countryFlag, countryCity, countryName).filter { it.isNotBlank() }.joinToString(" "),
+            "Timezone" to listOf(timezoneName, formattedOffset()).filter { it.isNotBlank() }.joinToString(" "),
+            "GPS" to if (latitude != 0.0 || longitude != 0.0) {
+                String.format(Locale.US, "%.5f, %.5f", latitude, longitude)
+            } else {
+                "—"
+            },
+            "Proxy IP" to proxyLine,
+            "Spoofed OS" to osDisplayName(),
+            "WebGL renderer" to webglRenderer.ifBlank { "—" },
+            "Languages" to acceptLanguage.ifBlank { "—" },
+        )
+        for ((label, value) in rows) {
+            val row = TextView(this).apply {
+                text = "$label:  $value"
+                setTextColor(Color.parseColor("#CFCFD8"))
+                textSize = 12f
+                setPadding(0, dp(4), 0, 0)
             }
-        })
-        popup.show()
+            container.addView(row)
+        }
+
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(dp(300), View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val popup = PopupWindow(
+            container,
+            container.measuredWidth.coerceAtLeast(dp(240)),
+            container.measuredHeight,
+            true,
+        ).apply {
+            elevation = dp(8).toFloat()
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            isOutsideTouchable = true
+        }
+        popup.showAsDropDown(anchor, 0, -anchor.height - container.measuredHeight - dp(8), Gravity.START)
+    }
+
+    private fun showBrowserMenu(anchor: View) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg("#2B2A33", 12)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+
+        lateinit var popup: PopupWindow
+        fun dismiss() {
+            if (popup.isShowing) popup.dismiss()
+        }
+
+        fun menuItem(label: String, enabled: Boolean = true, action: () -> Unit) {
+            val item = TextView(this).apply {
+                text = label
+                setTextColor(Color.parseColor(if (enabled) "#FBFBFE" else "#8F8F9D"))
+                textSize = 14f
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = roundedBg("#2B2A33", 8)
+                isClickable = enabled
+                setOnClickListener {
+                    dismiss()
+                    action()
+                }
+            }
+            container.addView(item)
+        }
+
+        menuItem(if (fullScreenLocked) "Exit Full Screen" else "Full Screen (Hide Bar)") {
+            if (fullScreenLocked) {
+                fullScreenLocked = false
+                showToolbar()
+            } else {
+                hideToolbar(locked = true)
+            }
+        }
+        menuItem("Back") {
+            if (webView.canGoBack()) webView.goBack()
+        }
+        menuItem("Forward") {
+            if (webView.canGoForward()) webView.goForward()
+        }
+        menuItem("Reload") {
+            webView.reload()
+        }
+        menuItem(if (desktopMode) "Desktop Site: On" else "Desktop Site") {
+            toggleDesktopMode()
+        }
+        menuItem("Clear Profile Cache") {
+            webView.clearCache(true)
+            Toast.makeText(this, "Profile cache cleared", Toast.LENGTH_SHORT).show()
+        }
+        menuItem("Save Session & Exit") {
+            closeSession()
+        }
+
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(dp(260), View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        popup = PopupWindow(
+            container,
+            container.measuredWidth.coerceAtLeast(dp(220)),
+            container.measuredHeight,
+            true,
+        ).apply {
+            elevation = dp(8).toFloat()
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            isOutsideTouchable = true
+        }
+        popup.showAsDropDown(anchor, -container.measuredWidth + anchor.width, -anchor.height - container.measuredHeight - dp(8), Gravity.END)
     }
 
     private fun toggleDesktopMode() {
@@ -554,7 +927,6 @@ class BrowserActivity : AppCompatActivity() {
             settings.loadWithOverviewMode = false
             settings.textZoom = 100
         }
-        desktopButton.text = if (desktopMode) "Desktop: On" else "Desktop: Off"
         webView.reload()
     }
 
@@ -591,11 +963,6 @@ class BrowserActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Export the session, leave the dashboard, and (when running in the
-     * dedicated browser process) terminate this process so the next profile
-     * launch gets a fresh process able to select its own data directory.
-     */
     private fun closeSession() {
         exportSession()
         finish()
@@ -623,20 +990,12 @@ class BrowserActivity : AppCompatActivity() {
         }
     }
 
-    private fun canGoBackSafe(): Boolean =
-        try { webView.canGoBack() } catch (e: Exception) { false }
-
-    private fun canGoForwardSafe(): Boolean =
-        try { webView.canGoForward() } catch (e: Exception) { false }
-
-    private fun updateNavButtons() {
-        backButton.alpha = if (canGoBackSafe()) 1f else 0.35f
-        forwardButton.alpha = if (canGoForwardSafe()) 1f else 0.35f
-    }
-
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (::webView.isInitialized && webView.canGoBack()) {
+        if (::toolbar.isInitialized && !toolbarVisible) {
+            fullScreenLocked = false
+            showToolbar()
+        } else if (::webView.isInitialized && webView.canGoBack()) {
             webView.goBack()
         } else {
             closeSession()
@@ -664,6 +1023,7 @@ class BrowserActivity : AppCompatActivity() {
                 Log.w(TAG, "webView.onResume failed", e)
             }
         }
+        hideSystemBars()
     }
 
     override fun onDestroy() {
@@ -679,27 +1039,12 @@ class BrowserActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun toolbarButton(label: String): Button {
-        return Button(this).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            isAllCaps = false
-            background = roundedBg("#2B2B2E", 10)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            minimumWidth = 0
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { marginStart = dp(4) }
-        }
-    }
-
     private fun roundedBg(hex: String, radiusDp: Int): GradientDrawable {
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(radiusDp).toFloat()
             setColor(Color.parseColor(hex))
+            setStroke(1, Color.parseColor("#3A3944"))
         }
     }
 
@@ -723,8 +1068,5 @@ class BrowserActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "AntiDetectBrowser"
-        private const val MENU_DESKTOP = 1
-        private const val MENU_RELOAD = 2
-        private const val MENU_CLOSE = 3
     }
 }

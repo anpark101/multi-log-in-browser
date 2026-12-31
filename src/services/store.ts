@@ -1,6 +1,7 @@
-import type { Profile, SavedProxy, SyncSettings } from '../types';
-import { emptyProxy } from '../types';
-import { generateFingerprint, randomSeed } from './fingerprintGenerator';
+import type { Profile, ProfileCountry, SavedProxy, SyncSettings } from '../types';
+import { CONTAINER_COLORS, DEFAULT_CONTAINER_COLOR, emptyProxy } from '../types';
+import { alignFingerprintToCountry, generateFingerprint, randomSeed } from './fingerprintGenerator';
+import { buildProfileCountry, findCountryPreset, findPresetByTimezone } from '../data/countryPresets';
 
 const PROFILES_KEY = 'mp_profiles_v1';
 const PROXIES_KEY = 'mp_proxies_v1';
@@ -25,6 +26,46 @@ function readJson<T>(key: string, fallback: T): T {
 
 function writeJson(key: string, value: unknown): void {
   localStorage.setItem(key, JSON.stringify(value));
+}
+
+/**
+ * Fill country/container fields on profiles created before the country
+ * feature existed, deriving the country from the fingerprint timezone
+ * (falling back to United States / New York) so legacy/cloud profiles
+ * keep working without a data wipe.
+ */
+export function migrateProfile(
+  profile: Profile,
+  index = 0,
+): { profile: Profile; changed: boolean } {
+  const needsCountry = !profile.country?.countryCode;
+  const needsColor = !profile.containerColor;
+  const needsMode = !profile.locationMode;
+  if (!needsCountry && !needsColor && !needsMode) return { profile, changed: false };
+  const preset =
+    findCountryPreset(profile.country?.countryCode ?? '') ??
+    findPresetByTimezone(profile.fingerprint?.timezone ?? '') ??
+    findCountryPreset('US')!;
+  const country: ProfileCountry =
+    profile.country && profile.country.countryCode
+      ? profile.country
+      : buildProfileCountry(preset, undefined, hashSeed(profile.id));
+  const next: Profile = {
+    ...profile,
+    country,
+    containerColor:
+      profile.containerColor ?? CONTAINER_COLORS[index % CONTAINER_COLORS.length],
+    locationMode: profile.locationMode ?? (profile.proxy?.protocol && profile.proxy.protocol !== 'none' ? 'proxy' : 'spoof-only'),
+  };
+  return { profile: next, changed: true };
+}
+
+function hashSeed(input: string): number {
+  let h = 5381;
+  for (let i = 0; i < input.length; i += 1) {
+    h = ((h << 5) + h + input.charCodeAt(i)) >>> 0;
+  }
+  return h;
 }
 
 export function loadProfiles(): Profile[] {
@@ -55,7 +96,12 @@ export function loadProfiles(): Profile[] {
     return seeded;
   }
   const profiles = readJson<Profile[]>(PROFILES_KEY, []);
-  return Array.isArray(profiles) ? profiles : [];
+  if (!Array.isArray(profiles)) return [];
+  const migrated = profiles.map((p, i) => migrateProfile(p, i));
+  if (migrated.some((m) => m.changed)) {
+    saveProfiles(migrated.map((m) => m.profile));
+  }
+  return migrated.map((m) => m.profile);
 }
 
 export function saveProfiles(profiles: Profile[]): void {
@@ -91,7 +137,20 @@ export function createProfile(partial: Partial<Profile>): Profile {
   const now = Date.now();
   const os = partial.os ?? 'android-mobile';
   const existingSeed = partial.fingerprint?.seed;
-  const fingerprint = partial.fingerprint ?? generateFingerprint(os, existingSeed ?? randomSeed());
+  const generated = partial.fingerprint ?? generateFingerprint(os, existingSeed ?? randomSeed());
+  const preset =
+    findCountryPreset(partial.country?.countryCode ?? '') ??
+    findPresetByTimezone(generated.timezone) ??
+    findCountryPreset('US')!;
+  const country: ProfileCountry =
+    partial.country && partial.country.countryCode
+      ? partial.country
+      : buildProfileCountry(
+          preset,
+          partial.country?.city,
+          existingSeed ?? now,
+        );
+  const fingerprint = alignFingerprintToCountry({ ...generated, os }, country);
   return {
     id: partial.id ?? newId('profile'),
     name: partial.name?.trim() || 'Untitled profile',
@@ -99,7 +158,12 @@ export function createProfile(partial: Partial<Profile>): Profile {
     startUrl: normalizeUrl(partial.startUrl ?? 'https://www.google.com'),
     tags: partial.tags ?? [],
     proxy: partial.proxy ?? emptyProxy(),
-    fingerprint: { ...fingerprint, os },
+    fingerprint,
+    country,
+    containerColor: partial.containerColor ?? DEFAULT_CONTAINER_COLOR,
+    locationMode:
+      partial.locationMode ??
+      (partial.proxy && partial.proxy.protocol !== 'none' ? 'proxy' : 'spoof-only'),
     createdAt: partial.createdAt ?? now,
     updatedAt: now,
   };
@@ -107,13 +171,15 @@ export function createProfile(partial: Partial<Profile>): Profile {
 
 export function cloneProfile(source: Profile): Profile {
   const now = Date.now();
+  const base = migrateProfile(source, 0).profile;
   return {
-    ...source,
+    ...base,
     id: newId('profile'),
     name: `${source.name} (copy)`,
-    tags: [...source.tags],
-    proxy: { ...source.proxy },
-    fingerprint: { ...source.fingerprint, languages: [...source.fingerprint.languages] },
+    tags: [...base.tags],
+    proxy: { ...base.proxy },
+    fingerprint: { ...base.fingerprint, languages: [...base.fingerprint.languages] },
+    country: { ...base.country, languages: [...base.country.languages] },
     createdAt: now,
     updatedAt: now,
     lastLaunchedAt: undefined,

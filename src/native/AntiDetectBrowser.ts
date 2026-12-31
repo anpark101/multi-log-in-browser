@@ -1,5 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import type { CookieRecord, Profile, ProxyProtocol, ProxyTestResult } from '../types';
+import type { CookieRecord, DetectedCountry, Profile, ProxyProtocol, ProxyTestResult } from '../types';
 import { buildSpoofScript } from '../services/spoofScriptBuilder';
 import { normalizeUrl } from '../services/store';
 
@@ -13,6 +13,17 @@ export interface LaunchProfileOptions {
   proxyProtocol: ProxyProtocol;
   userAgent: string;
   spoofScript: string;
+  acceptLanguage?: string;
+  countryFlag?: string;
+  countryName?: string;
+  countryCity?: string;
+  timezone?: string;
+  timezoneOffset?: number;
+  latitude?: number;
+  longitude?: number;
+  webglRenderer?: string;
+  osLabel?: string;
+  profileName?: string;
 }
 
 export interface ExtractSessionResult {
@@ -32,6 +43,13 @@ export interface AntiDetectBrowserPlugin {
     username?: string;
     password?: string;
   }): Promise<ProxyTestResult>;
+  detectProxyCountry(options: {
+    host: string;
+    port: number;
+    protocol: ProxyProtocol;
+    username?: string;
+    password?: string;
+  }): Promise<DetectedCountry>;
 }
 
 const nativePlugin = registerPlugin<AntiDetectBrowserPlugin>('AntiDetectBrowser', {
@@ -78,16 +96,28 @@ function parseDocumentCookies(): CookieRecord[] {
 export async function launchProfile(profile: Profile): Promise<void> {
   const url = normalizeUrl(profile.startUrl);
   if (isNative()) {
+    const useProxy = profile.locationMode !== 'spoof-only' && profile.proxy.protocol !== 'none';
     await nativePlugin.launchProfile({
       profileId: profile.id,
       url,
-      proxyHost: profile.proxy.host,
-      proxyPort: profile.proxy.port,
-      proxyUser: profile.proxy.username,
-      proxyPass: profile.proxy.password,
-      proxyProtocol: profile.proxy.protocol,
+      proxyHost: useProxy ? profile.proxy.host : '',
+      proxyPort: useProxy ? profile.proxy.port : 0,
+      proxyUser: useProxy ? profile.proxy.username : '',
+      proxyPass: useProxy ? profile.proxy.password : '',
+      proxyProtocol: useProxy ? profile.proxy.protocol : 'none',
       userAgent: profile.fingerprint.userAgent,
-      spoofScript: buildSpoofScript(profile.fingerprint),
+      spoofScript: buildSpoofScript(profile.fingerprint, profile.country),
+      acceptLanguage: profile.country?.acceptLanguage,
+      countryFlag: profile.country?.flag,
+      countryName: profile.country?.countryName,
+      countryCity: profile.country?.city,
+      timezone: profile.country?.timezone ?? profile.fingerprint.timezone,
+      timezoneOffset: profile.country?.timezoneOffset,
+      latitude: profile.country?.latitude,
+      longitude: profile.country?.longitude,
+      webglRenderer: profile.fingerprint.webglRenderer,
+      osLabel: profile.os,
+      profileName: profile.name,
     });
     return;
   }
@@ -165,4 +195,19 @@ export async function testProxy(options: {
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+/**
+ * Native-only exit-country probe: the Android plugin opens the geo/API
+ * request THROUGH the given proxy and returns the exit IP's country.
+ */
+export async function detectProxyCountryNative(options: {
+  host: string;
+  port: number;
+  protocol: ProxyProtocol;
+  username?: string;
+  password?: string;
+}): Promise<DetectedCountry | null> {
+  if (!isNative()) return null;
+  return nativePlugin.detectProxyCountry(options);
 }

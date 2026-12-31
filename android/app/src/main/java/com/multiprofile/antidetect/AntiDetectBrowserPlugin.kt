@@ -295,6 +295,17 @@ class AntiDetectBrowserPlugin : Plugin() {
             .put("proxyProtocol", call.getString("proxyProtocol") ?: "none")
             .put("userAgent", call.getString("userAgent") ?: "")
             .put("spoofScript", call.getString("spoofScript") ?: "")
+            .put("acceptLanguage", call.getString("acceptLanguage") ?: "")
+            .put("countryFlag", call.getString("countryFlag") ?: "")
+            .put("countryName", call.getString("countryName") ?: "")
+            .put("countryCity", call.getString("countryCity") ?: "")
+            .put("timezone", call.getString("timezone") ?: "")
+            .put("timezoneOffset", call.getDouble("timezoneOffset") ?: 0.0)
+            .put("latitude", call.getDouble("latitude") ?: 0.0)
+            .put("longitude", call.getDouble("longitude") ?: 0.0)
+            .put("webglRenderer", call.getString("webglRenderer") ?: "")
+            .put("osLabel", call.getString("osLabel") ?: "")
+            .put("profileName", call.getString("profileName") ?: "")
 
         try {
             ProfileLaunchStore.writePendingLaunch(context, launch)
@@ -587,6 +598,86 @@ class AntiDetectBrowserPlugin : Plugin() {
                     .put("latencyMs", latency)
                     .put("message", message),
             )
+        }.start()
+    }
+
+    /**
+     * Probe the exit country/IP geolocation THROUGH the given proxy by
+     * fetching ip-api.com over a proxied HttpURLConnection. With protocol
+     * "none" the probe goes over the current connection (system VPN).
+     * Powers the dashboard's "Check Proxy & Auto-Match Country" action.
+     */
+    @PluginMethod
+    fun detectProxyCountry(call: PluginCall) {
+        val host = call.getString("host")?.trim().orEmpty()
+        val port = call.getInt("port") ?: 0
+        val protocol = (call.getString("protocol") ?: "none").lowercase(Locale.US)
+        val username = call.getString("username") ?: ""
+        val password = call.getString("password") ?: ""
+
+        Thread {
+            try {
+                val url = java.net.URL(
+                    "http://ip-api.com/json/?fields=status,message,country,countryCode,city,timezone,lat,lon,query,isp",
+                )
+                val proxy: java.net.Proxy = when (protocol) {
+                    "socks5", "socks4" -> java.net.Proxy(
+                        java.net.Proxy.Type.SOCKS,
+                        InetSocketAddress(host, port),
+                    )
+                    "http", "https" -> java.net.Proxy(
+                        java.net.Proxy.Type.HTTP,
+                        InetSocketAddress(host, port),
+                    )
+                    else -> java.net.Proxy.NO_PROXY
+                }
+                if (username.isNotEmpty()) {
+                    java.net.Authenticator.setDefault(
+                        object : java.net.Authenticator() {
+                            override fun getPasswordAuthentication(): java.net.PasswordAuthentication =
+                                java.net.PasswordAuthentication(username, password.toCharArray())
+                        },
+                    )
+                }
+                val connection = url.openConnection(proxy) as java.net.HttpURLConnection
+                connection.connectTimeout = 10000
+                connection.readTimeout = 10000
+                connection.setRequestProperty("User-Agent", "MultiLoginBrowser/1.0")
+                val code = connection.responseCode
+                if (code != 200) {
+                    call.resolve(
+                        JSObject().put("ok", false)
+                            .put("message", "Geo lookup failed (HTTP $code)."),
+                    )
+                    return@Thread
+                }
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                if (!json.optString("status").equals("success", ignoreCase = true)) {
+                    call.resolve(
+                        JSObject().put("ok", false)
+                            .put("message", json.optString("message", "Geo lookup failed.")),
+                    )
+                    return@Thread
+                }
+                call.resolve(
+                    JSObject()
+                        .put("ok", true)
+                        .put("countryCode", json.optString("countryCode"))
+                        .put("countryName", json.optString("country"))
+                        .put("city", json.optString("city"))
+                        .put("timezone", json.optString("timezone"))
+                        .put("latitude", json.optDouble("lat", 0.0))
+                        .put("longitude", json.optDouble("lon", 0.0))
+                        .put("query", json.optString("query"))
+                        .put("isp", json.optString("isp")),
+                )
+            } catch (e: Exception) {
+                call.resolve(
+                    JSObject().put("ok", false)
+                        .put("message", "Exit-country lookup failed: ${e.message ?: e.javaClass.simpleName}"),
+                )
+            }
         }.start()
     }
 }

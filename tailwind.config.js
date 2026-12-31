@@ -4,19 +4,31 @@ export default {
   darkMode: 'class',
   theme: {
     extend: {
-      // Firefox (Photon/Material) dark palette.
+      // Firefox for Android (Fenix) dark palette — exact tokens.
       colors: {
-        ink: '#1c1b22', // app canopy / window background
-        panel: '#23222b', // toolbar / surface
-        panel2: '#2b2b2e', // elevated surface, address bar, inputs
-        line: '#3a3a42', // dividers & borders
-        accent: '#ff7139', // Firefox orange
-        fxblue: '#00ddff',
-        fxtextdim: '#b8b8be',
+        ink: '#1C1B22', // app canvas
+        panel: '#2B2A33', // elevated surface (cards, bottom bar, sheet)
+        panel2: '#2B2A33',
+        input: '#42414D', // search pill / inputs
+        line: '#3A3944', // 1px borders
+        accent: '#0060DF', // Firefox blue primary
+        accentactive: '#054096',
+        highlight: '#80EBFF',
+        brand1: '#FF9400',
+        brand2: '#FF298A',
+        brand3: '#9059FF',
+        shield: '#A470FF',
+        fxtext: '#FBFBFE',
+        fxtextdim: '#CFCFD8',
+        fxtextfaint: '#8F8F9D',
+      },
+      backgroundImage: {
+        brandgrad: 'linear-gradient(135deg,#FF9400 0%,#FF298A 50%,#9059FF 100%)',
       },
       boxShadow: {
         sheet: '0 -12px 40px rgba(0,0,0,0.55)',
         tab: '0 1px 2px rgba(0,0,0,0.35)',
+        card: '0 2px 10px rgba(0,0,0,0.35)',
       },
     },
   },
