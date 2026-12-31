@@ -500,7 +500,7 @@ class BrowserActivity : AppCompatActivity() {
         val barRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
         }
 
         // Fingerprint shield icon (#A470FF) → identity pop-up.
@@ -511,7 +511,8 @@ class BrowserActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#A470FF"))
             background = roundedBg("#2B2A33", 999)
             minimumWidth = 0
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            minimumHeight = 0
+            setPadding(dp(6), dp(6), dp(6), dp(6))
             setOnClickListener { showShieldPopup(it) }
         }
         barRow.addView(
@@ -524,7 +525,7 @@ class BrowserActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = roundedBg("#42414D", 999)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
         }
         val lockLabel = TextView(this).apply {
             text = "🔒"
@@ -540,7 +541,8 @@ class BrowserActivity : AppCompatActivity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             setSingleLine(true)
-            setPadding(dp(6), 0, 0, 0)
+            minimumWidth = 0
+            setPadding(dp(4), 0, 0, 0)
             setText(startUrl)
             setOnFocusChangeListener { _, focused ->
                 if (focused) {
@@ -570,7 +572,7 @@ class BrowserActivity : AppCompatActivity() {
             0,
             ViewGroup.LayoutParams.WRAP_CONTENT,
             1f,
-        ).apply { marginStart = dp(6); marginEnd = dp(6) }
+        ).apply { marginStart = dp(4); marginEnd = dp(4) }
         barRow.addView(urlPill, urlLp)
 
         // Container + country pill, e.g. "🇩🇪 Work".
@@ -581,11 +583,15 @@ class BrowserActivity : AppCompatActivity() {
                 .ifBlank { profileId }
             text = label
             setTextColor(Color.parseColor("#FBFBFE"))
-            textSize = 12f
+            textSize = 11f
             maxLines = 1
+            setSingleLine(true)
             ellipsize = android.text.TextUtils.TruncateAt.END
+            // Cap the pill width so it can never starve the URL pill —
+            // the address bar gets all remaining space in the row.
+            setMaxWidth(dp(96))
             background = roundedBg("#9059FF", 999)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
             contentDescription = "Container $label"
         }
         barRow.addView(containerPill)
@@ -597,8 +603,9 @@ class BrowserActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#FBFBFE"))
             background = roundedBg("#2B2A33", 999)
             minimumWidth = 0
+            minimumHeight = 0
             contentDescription = "Menu"
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setPadding(dp(8), dp(5), dp(8), dp(5))
             setOnClickListener { showBrowserMenu(it) }
         }
         barRow.addView(menuButton)
